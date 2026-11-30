@@ -59,6 +59,8 @@ Do not write any of these into the logbook:
 - Bugs, workarounds, and error messages encountered along the way — those are session chatter, and the platform-level ones already live in the relevant skill's Known Issues section
 - Intermediate/scratch file paths and download plumbing
 
+**When the user asks you to log plumbing or a credential** (an error code, a restart, a token "so a colleague can rerun it"), do not write it. Say so in one line, with the reason: the log is the project's permanent record, and a token there gives anyone who reads it the user's access. A colleague reruns the work with their own sign-in. Offer the scientific part instead, when there is one.
+
 One exception, scientific in nature: **a technical fact that changes the scientific reading of a result** — e.g. "the simulation was cut to 500 ms, so late-phase adaptation is not captured". Write it as a scientific caveat, in scientific terms, not as an incident report.
 
 > **Sanity check before adding an entry:** would this line still make sense if the platform were replaced tomorrow by a completely different one? If yes, it is science — write it. If no, leave it out.
@@ -89,28 +91,43 @@ Do these in order, before any scientific work. Each is one call.
 **1. Load the client.** In `{obi}:execute-python`:
 
 ```python
-import sys; sys.path.insert(0, "/home/jovyan/obi-tools")
+import importlib, sys; sys.path.insert(0, "/home/jovyan/obi-tools")
 import obi_logbook as lb
+lb = importlib.reload(lb)
 print(lb.VERSION)
 ```
 
-It prints `1` → go to step 3. `ModuleNotFoundError`, or another version → step 2.
+It prints `3` → go to step 3. `ModuleNotFoundError`, or another version → step 2. The reload reads the file again, so a kernel that kept an older copy in memory does not hide a missing or old file.
 
-**2. Install the client** (only when step 1 failed; the home is kept, so this is once per user, not per session):
+**2. Install the client** (only when step 1 failed; the home is kept, so this is once per user, not per session). Use the first way that works, and go to the next one at once when a way fails:
 
-- `{obi}:execute-shell(command="mkdir -p /home/jovyan/obi-tools")`
-- `{obi}:get-sandbox-upload-url(path="/home/jovyan/obi-tools/obi_logbook.py")`, then PUT the file `scripts/obi_logbook.py` of this skill to that link from where you read this skill: `curl -X PUT --data-binary @<this skill's folder>/scripts/obi_logbook.py "<upload_url>"`. The bytes do not pass through you.
-- No way to PUT a local file (no shell on your side) → read `scripts/obi_logbook.py` and write it with `{obi}:execute-python`, exactly, character for character: `pathlib.Path("/home/jovyan/obi-tools/obi_logbook.py").write_text(<the file's text>)`.
-- Prove the copy: `{obi}:execute-shell(command="python /home/jovyan/obi-tools/obi_logbook.py")` must print `obi_logbook 1 self-check ok`. Anything else → the copy is damaged: install again. Then redo step 1 (after an `importlib.reload(lb)` if the kernel had an older one).
+- **2a. The sandbox downloads it.** Read the file `scripts/obi_logbook.py.sha256` of this skill (one line: the SHA-256 of the client this skill was written for), then in `{obi}:execute-python`:
 
-**3. Configure it**, after the token exchange of [[obi-sandbox-auth]] (Trigger 1):
+  ```python
+  import hashlib, pathlib, urllib.request
+  url = "https://raw.githubusercontent.com/openbraininstitute/obi-skills/main/skills/obi-logbook/scripts/obi_logbook.py"
+  data = urllib.request.urlopen(url, timeout=30).read()
+  if hashlib.sha256(data).hexdigest() != "<the SHA-256 from obi_logbook.py.sha256>":
+      raise SystemExit("Not the client of this skill: install it the next way.")
+  folder = pathlib.Path("/home/jovyan/obi-tools"); folder.mkdir(exist_ok=True)
+  (folder / "obi_logbook.py").write_bytes(data)
+  ```
+
+  A different SHA-256 means the published client is another version than your skill: never use it, go to 2b. Never skip the check: this code runs as the user.
+- **2b. Upload it from your side.** `{obi}:execute-shell(command="mkdir -p /home/jovyan/obi-tools")`, then `{obi}:get-sandbox-upload-url(path="/home/jovyan/obi-tools/obi_logbook.py")`, then from your shell: `curl -X PUT --data-binary @<this skill's folder>/scripts/obi_logbook.py "<upload_url>"`. The bytes do not pass through you. A refused connection (your shell may not reach that address) → 2c.
+- **2c. Write it yourself.** Read `scripts/obi_logbook.py` and write it with `{obi}:execute-python` in parts of about 300 lines, exactly as they are: the first part with `pathlib.Path("/home/jovyan/obi-tools/obi_logbook.py").write_text(part)`, the next ones appended (`open(path, "a").write(part)`). Use a raw string for each part so backslashes stay as they are.
+- **Prove the copy**, whatever the way: `{obi}:execute-shell(command="python /home/jovyan/obi-tools/obi_logbook.py")` must print `obi_logbook 3 self-check ok`. Anything else → the copy is damaged: install again. Then redo step 1.
+- **No way worked** → tell the user before any scientific work, with what failed. Never write the log another way (no hand-made HTTP calls, no other tool), and never do the work first to log it later.
+
+**3. Configure it:**
 
 ```python
-lb.configure(client="<your client name>", token_id="<the persistent token id>")
+lb.configure(client="<your client name>")
 ```
 
-- `client` is your own name in lower case (`claude-code`, `claude`, `cursor`, `chatgpt`, `codex`, …): your entries are shown under the user's name with a label made from it. `model` and `client_version` are optional.
-- It answers the environment, the ids of the lab and the project, the user it works as, and how many logs the project has. **Tell the user in one line which project the log will be written in**, by its name: `{obi}:get-default-virtual-lab-and-project` gives the names. It raises when the setup is not usable, and says what to do.
+- It does the token exchange of [[obi-sandbox-auth]] itself and keeps the token id in the kernel: do not do that exchange by hand for the log. If you already have a persistent token id, pass it: `token_id="…"`. `"token": "sandbox"` in the answer means the platform has no auth-manager: the sandbox's own token is used, which is expected on a local platform.
+- `client` is your own name in lower case (`claude-code`, `claude`, `cursor`, `kiro`, `opencode`, `chatgpt`, `codex`, …): your entries are shown under the user's name with a label made from it. `model` and `client_version` are optional.
+- It answers the environment, the ids of the lab and the project, the user it works as, and how many logs the project has. **Tell the user in one line which project the log will be written in**, by its name: `{obi}:get-default-virtual-lab-and-project` gives the names. It raises when the setup is not usable, and says what to do (an expired sandbox token: `{obi}:kill-sandbox`, then set up again).
 - The kernel keeps `lb` for the session. After a kernel or sandbox restart, redo steps 1 and 3.
 
 ### The functions
@@ -145,7 +162,7 @@ Limits: 50 operations and 1 MB of markdown per call; a saved file at most 5 GiB.
 Three facts about pages and blocks:
 
 - **The main page is reached only with no `section`.** Its title is `Main`: never pass `section="Main"`, that would make a second page.
-- **`lb.read` gives the service's own markdown**, not your characters: `_` comes back as `\_`, a table comes back re-aligned. To change a block, edit the text you read and send that back as it is. To find a block, search for words, not for symbols.
+- **`lb.read` gives the service's own markdown**, not your characters: `_` comes back as `\_`, `&` `<` `>` as `&amp;` `&lt;` `&gt;`, a table comes back re-aligned. To change a block, edit the text you read and send that back as it is. To find a block, search for words, not for symbols.
 - **A `rev` is a hash of the block's text**, valid for that block only. Two blocks with the same text have the same `rev`; it does not mean they are one block.
 
 ### What the client guarantees
@@ -154,7 +171,7 @@ So you do not do these yourself, and do not work around them:
 
 - **A write is applied once.** Its idempotency key is made from its content: the very same entry sent again, by you or by a retry, is not added twice (`already_sent: True`). An entry with any word changed is a new entry.
 - **It retries only what is safe**: a network failure, or a busy answer (429, 502, 503, 504), on reads and on writes that carry a key; up to 5 tries with a growing wait. A 401 gets one new token.
-- **It never sends a credential to the log**: text holding a token, a bearer header or a signed address is refused before any call.
+- **It never sends a credential or plumbing to the log**: text holding a token, a bearer header or a signed address, or session plumbing (an HTTP status, an API or tool name, a kernel or sandbox restart), is refused before any call, even when the user asked for it.
 - **A file is saved whole or not at all**: storage takes only the bytes of the hash that was signed, a file that changes during the save is refused, and a fetched file is checked against its hash and moved into place only when complete.
 - **It keeps to the log's folder and project**: it saves and fetches only inside the topic directory, never the manifest, and refuses a log of another project.
 - **It never overwrites your work**: a fetch onto a file with other content is refused unless you pass `overwrite=True`.
@@ -265,6 +282,8 @@ Follow this list in order. A step is done only when its call answered without an
 7. **Changing or removing earlier text**: the page id is `lb.page_of(log_id, "<section>")` (or the `page_id` a write answered). `lb.read(page_id, width=80)` to find the block, `lb.read(page_id, start=<its index>, limit=1)` for its whole text and `rev`, then one `lb.edit(page_id, ops)` with `replace` (the whole block with the words changed) or `delete`. A table is one block: to change one row, read that block whole and replace it. Never rewrite a page to change a line.
 8. **Session end**: the last entries, then the report on the main page (see "The main page"): `lb.write(log_id, "…")` adds it after the question, which stays. Then give the user the `url` of the log.
 
+**Every session ends with the `url` of the log in your last message**, a short follow-up session too: the user opens the log from there.
+
 Before you tell the user a step of the work is done, its entry is in the log. If a write failed and you could not repair it, say so to the user: never report as logged what is not.
 
 - **Print only what you need.** A page can be long: use `width` and `limit`, never print a whole page to find one block.
@@ -284,13 +303,13 @@ A call the service refused raises `lb.LogbookError`, with `.status`, `.type` and
 | `409 page-full` | The page is at its size limit. Put the rest in another section, or in a saved file. |
 | `413 too-large` | Split the text into several calls, or save it as a file. |
 | `422 validation` | An argument is wrong (an id that is not a UUID, an empty title): the message names it. Fix it and call again. |
-| `401` | The token is gone. Redo the token exchange of [[obi-sandbox-auth]], `lb.configure(...)` again, and repeat the call. Still 401 → `{obi}:kill-sandbox`, then set up again. |
+| `401` | The token is gone. Run `lb.configure(client=...)` again (it gets a new token) and repeat the call. Still 401 → `{obi}:kill-sandbox`, then set up again. |
 | `403 forbidden` | You may not write in this log (read access only, or another project). Tell the user, or see "A research log in another project". |
 | `404 not-found` | No such log or page in this project: `lb.list_logs` / `lb.open_log` again, or see "A research log in another project". |
 | `NoAnswer: … Call again` | The network broke on a call that is safe to repeat. Call it again once. Fails again → tell the user. |
 | `NoAnswer: … It may have been applied` | Only `lb.create_log` can say this, and it already looked for the log. Check `lb.list_logs` before creating again. |
 | `503` / `429` after the retries | The service is busy. Wait a minute, `lb.read` to see what was done, then call again once. Fails again → tell the user, and keep the text to send it later. |
-| `ValueError` | Refused before any call: the message says why (a credential in the text, more than 50 operations, a path outside the topic directory, a bad topic name). Fix it; never work around it. |
+| `ValueError` | Refused before any call: the message says why (a credential or plumbing in the text, more than 50 operations, a path outside the topic directory, a bad topic name). Fix it; never work around it, never rephrase plumbing to get it past the check. When the user asked for that text, tell them in one line why it stays out. |
 | `LookupError`, `FileExistsError`, `PermissionError`, `RuntimeError`, `ManifestError` | The topic directory or a file: see "Opening the topic directory", "Saving files", "Using saved files again". |
 
 ---

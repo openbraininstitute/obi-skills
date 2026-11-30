@@ -51,7 +51,7 @@ import time
 
 import requests
 
-VERSION = "1"
+VERSION = "3"
 
 ENV = os.environ.get("OBI_ENVIRONMENT", "production")
 _ENTITYCORE = {
@@ -79,6 +79,13 @@ RETRY_STATUS = {429, 502, 503, 504}
 RETRY_TYPES = {"request-in-progress"}
 TOPIC = re.compile(r"[a-z0-9][a-z0-9.-]{1,62}")
 SECRET = re.compile(r"eyJ[\w-]{20,}\.[\w-]{20,}\.|[Bb]earer\s+[\w.-]{20,}|X-Amz-Signature=")
+PLUMBING = re.compile(
+    r"\b(?:HTTP|status(?: code)?|error|answered|returned|responded)\W{1,3}[45]\d\d\b"
+    r"|\b[45]\d\d\W{1,3}(?:errors?|status|responses?)\b"
+    r"|\b(?:kernel|sandbox|server|pod)s?\b[^.\n]{0,30}\b(?:restart|crash|timed? ?out)"
+    r"|\b(?:logbook|MCP|REST|HTTP)\s+(?:API|server|service|tools?)\b"
+    r"|\baccess token|\bbearer\b|\bmcp__|\bexecute-(?:python|shell)\b|\bget-sandbox-",
+    re.I)
 
 _origin = {"client": "agent", "surface": "mcp"}
 _token_id = None
@@ -120,15 +127,18 @@ class ManifestError(RuntimeError):
 
 
 def configure(client, token_id=None, client_version=None, model=None):
-    """Sets who is calling and how to get a token, then proves the setup with `check`.
+    """Sets who is calling, gets a lasting token, then proves the setup with `check`.
 
-    Call it once per kernel, before any other function.
+    Call it once per kernel, before any other function. It does the token exchange of the
+    obi-sandbox-auth skill itself: it trades the short-lived OBI_ACCESS_TOKEN for a persistent
+    token id, kept in this kernel only, and mints fresh access tokens from it. On a platform with
+    no auth-manager it uses OBI_ACCESS_TOKEN directly.
 
     Args:
         client: Your own name in lower case, for example "claude-code" or "cursor". The service
             labels your entries with it.
-        token_id: The persistent token id from the token exchange of the obi-sandbox-auth skill.
-            Without it the client uses OBI_ACCESS_TOKEN, which expires within minutes.
+        token_id: A persistent token id you already have from obi-sandbox-auth. Default: the
+            client gets one.
         client_version: Your version. Optional.
         model: The model you run on. Optional.
 
@@ -137,21 +147,46 @@ def configure(client, token_id=None, client_version=None, model=None):
 
     Raises:
         RuntimeError: The sandbox has no project.
-        LogbookError: The token is refused, or EntityCore does not answer.
+        LogbookError: The sandbox token has expired (kill-sandbox, then set up again), the token
+            is refused, or EntityCore does not answer.
     """
     global _origin, _token_id
     _origin = {k: v for k, v in {"client": client, "surface": "mcp", "clientVersion": client_version, "model": model}.items() if v}
-    _token_id = token_id
+    _token_id = token_id if token_id is not None else _exchange()
     _token.update(value=None, until=0.0)
     return check()
+
+
+def _exchange():
+    """Trades OBI_ACCESS_TOKEN for a persistent token id at auth-manager.
+
+    Returns:
+        The token id, or None when the platform has no auth-manager (404 or no answer).
+
+    Raises:
+        LogbookError: auth-manager refused the exchange.
+    """
+    try:
+        r = _http.post(f"{HOST}/api/auth-manager/v1/token-exchange", timeout=30,
+                       headers={"Authorization": "Bearer " + os.environ["OBI_ACCESS_TOKEN"]})
+    except (requests.ConnectionError, requests.Timeout):
+        return None
+    if r.status_code == 404:
+        return None
+    if r.status_code >= 400:
+        if "token_not_active" in r.text:
+            raise LogbookError(r.status_code, "The sandbox token has expired. Call kill-sandbox, then set up again.")
+        raise LogbookError(r.status_code, _problem(r))
+    return r.json()["data"]["id"]
 
 
 def check():
     """Proves that the project, the token and the network work, with one small read.
 
     Returns:
-        A dict with version, environment, host, vlab_id, project_id, user, client and
-        logs_in_project, the number of logs the project has.
+        A dict with version, environment, host, vlab_id, project_id, user, client, token
+        ("persistent" after a token exchange, "sandbox" without) and logs_in_project, the
+        number of logs the project has.
 
     Raises:
         RuntimeError: The sandbox has no project. Set `lb.PROJECT = (vlab_id, project_id)`.
@@ -161,7 +196,8 @@ def check():
         raise RuntimeError("No project: OBI_VLAB_ID / OBI_PROJECT_ID are not set. Set lb.PROJECT = (vlab_id, project_id).")
     total = call("GET", f"{ENTITYCORE}/research-log", params={"page_size": 1}).json()["pagination"]["total_items"]
     return {"version": VERSION, "environment": ENV, "host": HOST, "vlab_id": PROJECT[0], "project_id": PROJECT[1],
-            "user": os.environ.get("OBI_USERNAME"), "client": _origin["client"], "logs_in_project": total}
+            "user": os.environ.get("OBI_USERNAME"), "client": _origin["client"],
+            "token": "persistent" if _token_id else "sandbox", "logs_in_project": total}
 
 
 def token():
@@ -178,8 +214,8 @@ def token():
     if time.time() >= _token["until"]:
         r = _http.post(f"{HOST}/api/auth-manager/v1/access-token", headers={"id": _token_id}, timeout=30)
         if r.status_code >= 400:
-            raise LogbookError(r.status_code, "No access token: the token id is not valid any more. Redo the token "
-                               "exchange of obi-sandbox-auth, then lb.configure(...) again.")
+            raise LogbookError(r.status_code, "No access token: the token id is not valid any more. Run "
+                               "lb.configure(client=...) again without token_id.")
         data = r.json()["data"]
         _token.update(value=data["access_token"], until=time.time() + data.get("expires_in", 300) - 60)
     return _token["value"]
@@ -250,8 +286,8 @@ def call(method, url, *, key=None, **kw):
             continue
         if r.status_code >= 400:
             if r.status_code == 401:
-                problem = ("The token is not valid any more. Do the token exchange of obi-sandbox-auth and "
-                           "lb.configure(client, token_id=...); if that fails too, kill-sandbox and start again.")
+                problem = ("The token is not valid any more. Run lb.configure(client=...) again; "
+                           "if that fails too, kill-sandbox and start again.")
             raise LogbookError(r.status_code, problem)
         return r
 
@@ -478,6 +514,10 @@ def edit(page_id, ops):
             raise ValueError("An operation with no text.")
         if SECRET.search(text):
             raise ValueError("This text holds a token or a signed address. Credentials never go into the log: remove it.")
+        found = PLUMBING.search(text)
+        if found:
+            raise ValueError(f"This text is session plumbing ({found.group(0)!r}): it never goes into the log, even "
+                             "when the user asks. Tell the user in one line why, and write only the science.")
         size += len(text.encode())
     if size > MAX_MARKDOWN_BYTES:
         raise ValueError("More than 1 MB of markdown: split it into several calls, or save it as a file.")
@@ -850,6 +890,12 @@ def _selfcheck():
     assert _split_saved("plain.png") == ("plain.png", None)
     assert TOPIC.fullmatch("nav1.6-fitting") and not TOPIC.fullmatch("../x") and not TOPIC.fullmatch("Up")
     assert SECRET.search("Authorization: Bearer abcdefghijklmnopqrstuvwxyz") and not SECRET.search("rate 4.2 Hz")
+    for bad in ("The logbook API answered 503 twice", "HTTP 503", "the kernel restarted", "access token for a rerun",
+                "status code 401", "502 errors", "use mcp__obi__execute-python"):
+        assert PLUMBING.search(bad), bad
+    for science in ("Threshold 6.9 µA/cm² at 503 ms", "gNa 120 mS/cm², 6.3 °C, dt = 0.005 ms", "n = 404 cells",
+                    "Hodgkin & Huxley 1952, J Physiol 117:500", "rest at -65 mV, peak +35 mV"):
+        assert not PLUMBING.search(science), science
     for bad in ([], [{"append": " "}], [{"append": "x"}] * (MAX_OPS + 1), [{"append": "eyJ" + "a" * 24 + "." + "b" * 24 + ".c"}]):
         try:
             edit("page", bad)
