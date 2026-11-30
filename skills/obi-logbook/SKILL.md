@@ -200,7 +200,7 @@ A fixed backbone, plus input directories named for what they actually hold:
 - **`folder` is `None`** (the log has no folder yet) → `lb.open_log(log_id, topic="<kebab-case>")`: it creates `/home/jovyan/<topic>/` with `plots/`, `results/` and `code/`, and writes its `manifest.json`.
 - **`FileExistsError: … belongs to another research log`** → choose a more specific topic name (`alzheimer-ca1-hcn-sweep` rather than a second `alzheimer-ca1`). A name that collides is usually a name that was too vague anyway.
 - **`FileExistsError: … exists with no manifest`** (work from before the research log) → ask the user whether it holds the work of this log. Only on a yes: `lb.open_folder(log_id, topic, adopt=True)`. Adopting uploads nothing.
-- **`RuntimeError: … manifest.json cannot be read`** → tell the user. Do not repair it.
+- **`ManifestError: … manifest.json cannot be read`** → tell the user. Do not repair it.
 - **Never write, edit, move or delete `manifest.json`.** It ties the folder to its research log and its project, and every save checks it.
 
 **Use `folder` as `topic_dir`, the root for every sandbox path for the rest of the conversation.** Build absolute paths from it — never scatter files in `/tmp`, `~`, or a bare `/home/jovyan/outputs`, which either do not survive or cannot be traced back to the work that produced them.
@@ -275,7 +275,7 @@ Before you tell the user a step of the work is done, its entry is in the log. If
 
 ### Answers that need you
 
-A call the service refused raises `lb.LogbookError`, with `.status`, `.type` and a message that says what to do. The client has already retried what was safe to retry: do not loop on an error yourself.
+A call the service refused raises `lb.LogbookError`, with `.status`, `.type` and a message that says what to do. `lb.NoAnswer` is the same error with status 0: no usable answer came. Every function's docstring lists what it takes, answers and raises (`help(lb.save_file)`). The client has already retried what was safe to retry: do not loop on an error yourself.
 
 | Error | Do |
 |---|---|
@@ -287,11 +287,11 @@ A call the service refused raises `lb.LogbookError`, with `.status`, `.type` and
 | `401` | The token is gone. Redo the token exchange of [[obi-sandbox-auth]], `lb.configure(...)` again, and repeat the call. Still 401 → `{obi}:kill-sandbox`, then set up again. |
 | `403 forbidden` | You may not write in this log (read access only, or another project). Tell the user, or see "A research log in another project". |
 | `404 not-found` | No such log or page in this project: `lb.list_logs` / `lb.open_log` again, or see "A research log in another project". |
-| `0 No answer … Call again` | The network broke on a call that is safe to repeat. Call it again once. Fails again → tell the user. |
-| `0 No answer … It may have been applied` | Only `lb.create_log` can say this, and it already looked for the log. Check `lb.list_logs` before creating again. |
+| `NoAnswer: … Call again` | The network broke on a call that is safe to repeat. Call it again once. Fails again → tell the user. |
+| `NoAnswer: … It may have been applied` | Only `lb.create_log` can say this, and it already looked for the log. Check `lb.list_logs` before creating again. |
 | `503` / `429` after the retries | The service is busy. Wait a minute, `lb.read` to see what was done, then call again once. Fails again → tell the user, and keep the text to send it later. |
 | `ValueError` | Refused before any call: the message says why (a credential in the text, more than 50 operations, a path outside the topic directory, a bad topic name). Fix it; never work around it. |
-| `LookupError`, `FileExistsError`, `PermissionError`, `RuntimeError` | The topic directory or a file: see "Opening the topic directory", "Saving files", "Using saved files again". |
+| `LookupError`, `FileExistsError`, `PermissionError`, `RuntimeError`, `ManifestError` | The topic directory or a file: see "Opening the topic directory", "Saving files", "Using saved files again". |
 
 ---
 

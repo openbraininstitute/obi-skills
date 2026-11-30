@@ -1,13 +1,45 @@
-"""Client of the OBI research log, for code running in the OBI sandbox.
+"""Client of the OBI research log, for code that runs in the OBI sandbox.
 
-Installed once at /home/jovyan/obi-tools/obi_logbook.py (the obi-logbook skill says how), then:
+A research log is the shared lab notebook of a project. Its text lives in the logbook service,
+as pages made of markdown blocks. Its list and its saved files live in EntityCore. This module
+makes every call to both, as the signed-in user, so an agent never writes the HTTP calls itself.
 
-    import sys; sys.path.insert(0, "/home/jovyan/obi-tools")
-    import obi_logbook as lb
-    lb.configure(client="claude-code")
+Quick start
+    The obi-logbook skill installs this file once at /home/jovyan/obi-tools/obi_logbook.py.
 
-Every write is safe to send again: its idempotency key is made from its content.
-`python obi_logbook.py` runs the offline self-check.
+        import sys; sys.path.insert(0, "/home/jovyan/obi-tools")
+        import obi_logbook as lb
+
+        lb.configure(client="claude-code", token_id="<persistent token id>")
+        log = lb.create_log("HCN block in CA1", "Does HCN block raise excitability?")
+        session = lb.open_log(log["id"], topic="hcn-block-ca1")
+        lb.write(log["id"], "Baseline rate is 4.2 Hz, n = 10 cells.", section="Results")
+        lb.save_and_show(log["id"], session["folder"] + "/plots/rate.png", "Rate per cell, in Hz.")
+
+Functions
+    Set up        configure, check
+    Logs          list_logs, create_log, open_log, url_of
+    Text          write, read, edit, page_of, list_pages
+    Files         save_and_show, save_file, list_files, fetch_file
+    Topic folder  open_folder, find_folder
+
+What every call guarantees
+    A write is applied once. Its idempotency key is a hash of its content, so the same write
+    sent again changes nothing.
+    A call is repeated only when repeating cannot apply it twice. That means reads, and writes
+    that carry an idempotency key, after a network failure or a 429, 502, 503 or 504.
+    A 401 gets one new access token, then one more try.
+    Text that holds a credential is refused before any call.
+    A file is saved or fetched whole or not at all, and only inside the folder of its log.
+
+Errors
+    LogbookError   The service refused the call. It has status, type and detail.
+    NoAnswer       No usable answer came. A LogbookError with status 0.
+    ManifestError  The manifest.json of a topic folder cannot be read. A RuntimeError.
+    ValueError, LookupError, FileExistsError, FileNotFoundError and PermissionError are raised
+    before any call, with a message that says what to do.
+
+Run `python obi_logbook.py` for the offline self-check.
 """
 
 import hashlib
@@ -30,34 +62,40 @@ _WEB = {"production": "https://www.openbraininstitute.org", "staging": "https://
 ENTITYCORE = (os.environ.get(f"ENTITYSDK_{ENV.upper()}_API_URL") or _ENTITYCORE.get(ENV, _ENTITYCORE["production"])).rstrip("/")
 HOST = ENTITYCORE.removesuffix("/api/entitycore")
 LOGBOOK = HOST + "/api/logbook/v1"
-LOCAL = not HOST.startswith("https://")  # a developer's local platform: plain http through its gateway
+LOCAL = not HOST.startswith("https://")
 WEB = "http://localhost:5173" if LOCAL else _WEB.get(ENV, _WEB["production"])
 HOME = pathlib.Path("/home/jovyan")
 
-# The project every call works in. Change it only on the user's yes: lb.PROJECT = (vlab_id, project_id).
 PROJECT = (os.environ.get("OBI_VLAB_ID"), os.environ.get("OBI_PROJECT_ID"))
 
-MAX_OPS = 50  # the service's limits; checked here so a refusal costs no call
+MAX_OPS = 50
 MAX_MARKDOWN_BYTES = 1_048_576
 MAX_FILE_BYTES = 5 * 1024**3
-HASH_LENGTH = 12  # of the content hash in a saved name: rate.3fa9c1d2e4b7.png
+SAVED_NAME_HASH_LENGTH = 12
 IMAGES = {".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp"}
-TRIES = 5  # of one call: the first, then waits of 1, 2, 4, 8 s (or the service's Retry-After)
+TRIES = 5
+UPLOAD_TRIES = 3
 RETRY_STATUS = {429, 502, 503, 504}
-RETRY_TYPES = {"request-in-progress"}  # the same call is still running: its answer comes on a later try
+RETRY_TYPES = {"request-in-progress"}
 TOPIC = re.compile(r"[a-z0-9][a-z0-9.-]{1,62}")
-# Credentials never go into the log: a JWT, a bearer header, a presigned address.
 SECRET = re.compile(r"eyJ[\w-]{20,}\.[\w-]{20,}\.|[Bb]earer\s+[\w.-]{20,}|X-Amz-Signature=")
 
 _origin = {"client": "agent", "surface": "mcp"}
 _token_id = None
 _token = {"value": None, "until": 0.0}
-_http = requests.Session()  # one connection reused: no new TLS handshake per call
-_pages = {}  # log id -> its pages, so a write does not list the pages again
+_http = requests.Session()
+_pages_by_log = {}
 
 
 class LogbookError(Exception):
-    """A call the service refused. `.status`, `.type` (the service's problem type), `.detail`."""
+    """A call that the logbook service, EntityCore or storage refused.
+
+    Attributes:
+        status: The HTTP status of the answer. 0 when no usable answer came.
+        type: The problem type of the logbook service, for example "block-changed". None when
+            the answer has none.
+        detail: What went wrong and what to do, at most 500 characters.
+    """
 
     def __init__(self, status, problem):
         known = isinstance(problem, dict)
@@ -67,10 +105,40 @@ class LogbookError(Exception):
         super().__init__(f"{status} {self.type or ''}: {self.detail}")
 
 
-# ---------- setup ----------
+class NoAnswer(LogbookError):
+    """No usable answer came. The network failed, or the bytes that arrived are damaged.
+
+    The message says whether the call is safe to repeat. Its status is 0.
+    """
+
+    def __init__(self, detail):
+        super().__init__(0, detail)
+
+
+class ManifestError(RuntimeError):
+    """The manifest.json of a topic folder is not valid JSON or lacks its fields."""
+
+
 def configure(client, token_id=None, client_version=None, model=None):
-    """Call once per kernel. `client`: your own name (claude-code, cursor, ...). `token_id`: the
-    persistent token id of obi-sandbox-auth; without it the sandbox's own short-lived token is used."""
+    """Sets who is calling and how to get a token, then proves the setup with `check`.
+
+    Call it once per kernel, before any other function.
+
+    Args:
+        client: Your own name in lower case, for example "claude-code" or "cursor". The service
+            labels your entries with it.
+        token_id: The persistent token id from the token exchange of the obi-sandbox-auth skill.
+            Without it the client uses OBI_ACCESS_TOKEN, which expires within minutes.
+        client_version: Your version. Optional.
+        model: The model you run on. Optional.
+
+    Returns:
+        The answer of `check`.
+
+    Raises:
+        RuntimeError: The sandbox has no project.
+        LogbookError: The token is refused, or EntityCore does not answer.
+    """
     global _origin, _token_id
     _origin = {k: v for k, v in {"client": client, "surface": "mcp", "clientVersion": client_version, "model": model}.items() if v}
     _token_id = token_id
@@ -79,7 +147,16 @@ def configure(client, token_id=None, client_version=None, model=None):
 
 
 def check():
-    """Proves the setup with one cheap read. Raises with what to do when it is not usable."""
+    """Proves that the project, the token and the network work, with one small read.
+
+    Returns:
+        A dict with version, environment, host, vlab_id, project_id, user, client and
+        logs_in_project, the number of logs the project has.
+
+    Raises:
+        RuntimeError: The sandbox has no project. Set `lb.PROJECT = (vlab_id, project_id)`.
+        LogbookError: The token is refused, or EntityCore does not answer.
+    """
     if not all(PROJECT):
         raise RuntimeError("No project: OBI_VLAB_ID / OBI_PROJECT_ID are not set. Set lb.PROJECT = (vlab_id, project_id).")
     total = call("GET", f"{ENTITYCORE}/research-log", params={"page_size": 1}).json()["pagination"]["total_items"]
@@ -88,6 +165,14 @@ def check():
 
 
 def token():
+    """Returns an access token for the next call.
+
+    With a token id it asks auth-manager for one, and keeps it until a minute before it expires.
+    Without a token id it returns OBI_ACCESS_TOKEN.
+
+    Raises:
+        LogbookError: auth-manager refuses the token id.
+    """
     if _token_id is None:
         return os.environ["OBI_ACCESS_TOKEN"]
     if time.time() >= _token["until"]:
@@ -101,22 +186,47 @@ def token():
 
 
 def key_of(*parts):
-    """An Idempotency-Key made from the content: the same call sent again is applied once."""
+    """Returns the idempotency key of a write, a SHA-256 of its content.
+
+    The same parts always give the same key, so the service applies a repeated write once.
+
+    Args:
+        *parts: What identifies the write, as JSON values. For example the page id and its
+            operations.
+    """
     return hashlib.sha256(json.dumps(parts, sort_keys=True).encode()).hexdigest()
 
 
 def call(method, url, *, key=None, **kw):
-    """One call to the logbook service or EntityCore.
+    """Makes one HTTP call to the logbook service or EntityCore, as the user.
 
-    Sent again only when that cannot apply it twice (a read, or a write with an idempotency key):
-    on a network failure and on 429/502/503/504. A 401 gets one new token. Anything else raises.
+    It sends the token, the project and who is calling. It repeats the call up to TRIES times,
+    with a growing wait, only when repeating cannot apply it twice. That is a GET, or a write
+    with `key`, after a network failure or a 429, 502, 503 or 504. A 401 gets one new token and
+    one more try, which does not count as a try.
+
+    Args:
+        method: The HTTP method.
+        url: The full address.
+        key: The idempotency key of a write, from `key_of`. The logbook service requires one on
+            every POST.
+        **kw: Passed to `requests`, for example `json`, `params` or `allow_redirects`.
+
+    Returns:
+        The `requests.Response`, with a status under 400.
+
+    Raises:
+        NoAnswer: The network failed on every try. A write without `key` is tried once, and may
+            have been applied.
+        LogbookError: The service refused the call.
     """
     headers = {"virtual-lab-id": PROJECT[0], "project-id": PROJECT[1], "x-request-origin": json.dumps(_origin)}
     if key:
         headers["idempotency-key"] = key
     safe = method == "GET" or key is not None
     renewed = False
-    for attempt in range(TRIES):
+    attempt = 0
+    while True:
         last = attempt == TRIES - 1
         headers["authorization"] = "Bearer " + token()
         try:
@@ -124,9 +234,10 @@ def call(method, url, *, key=None, **kw):
         except (requests.ConnectionError, requests.Timeout) as error:
             if safe and not last:
                 time.sleep(min(2**attempt, 8))
+                attempt += 1
                 continue
-            raise LogbookError(0, f"No answer ({type(error).__name__}). "
-                               + ("Call again." if safe else "It may have been applied: look before sending it again.")) from None
+            raise NoAnswer(f"No answer ({type(error).__name__}). "
+                           + ("Call again." if safe else "It may have been applied: look before sending it again.")) from None
         if r.status_code == 401 and not renewed and _token_id is not None:
             renewed = True
             _token.update(value=None, until=0.0)
@@ -135,6 +246,7 @@ def call(method, url, *, key=None, **kw):
         busy = r.status_code in RETRY_STATUS or (isinstance(problem, dict) and problem.get("type") in RETRY_TYPES)
         if busy and safe and not last:
             time.sleep(_wait(r, attempt))
+            attempt += 1
             continue
         if r.status_code >= 400:
             if r.status_code == 401:
@@ -142,10 +254,10 @@ def call(method, url, *, key=None, **kw):
                            "lb.configure(client, token_id=...); if that fails too, kill-sandbox and start again.")
             raise LogbookError(r.status_code, problem)
         return r
-    raise LogbookError(0, "No usable answer.")  # not reached: the last try returns or raises
 
 
 def _problem(r):
+    """Returns the body of a refused call, as JSON when it is JSON. None for a status under 400."""
     if r.status_code < 400:
         return None
     try:
@@ -155,6 +267,7 @@ def _problem(r):
 
 
 def _wait(r, attempt):
+    """Returns the seconds to wait before the next try, from Retry-After or 1, 2, 4, 8."""
     try:
         return min(float(r.headers.get("retry-after", "")), 30.0)
     except ValueError:
@@ -162,24 +275,44 @@ def _wait(r, attempt):
 
 
 def _storage(url):
-    """Local platform only: storage signs for localhost:4566, reached from the sandbox at the gateway's name."""
+    """Returns the storage address that the sandbox can reach.
+
+    On a local platform, storage signs addresses for localhost:4566. From the sandbox that port
+    is on the gateway host. Everywhere else the address is returned as it is.
+    """
     return url.replace("//localhost:4566", f"//{HOST.split('//')[1]}:4566", 1) if LOCAL else url
 
 
 def url_of(log_id, project_id=None):
-    """The page of the log in the web app: what the user opens."""
+    """Returns the address of a log in the web app. Give this one to the user.
+
+    Args:
+        log_id: The id of the log.
+        project_id: The project of the log. Default is the project you work in.
+    """
     return f"{WEB}/app/virtual-lab/{PROJECT[0]}/{project_id or PROJECT[1]}/logbook/{log_id}"
 
 
-# ---------- research logs (EntityCore) ----------
 def _summary(log):
+    """Returns the fields of an EntityCore research log that a session uses."""
     return {"id": log["id"], "name": log["name"], "description": log.get("description"),
             "updated_at": log.get("update_date"), "project_id": log["authorized_project_id"],
             "url": url_of(log["id"], log["authorized_project_id"])}
 
 
 def list_logs(search=None, page_size=20):
-    """The logs of the project, last changed first. `search`: words of the name, in order."""
+    """Lists the research logs of the project, last changed first.
+
+    Args:
+        search: Words of the name, in order. "hcn block" finds "HCN channel block in CA1".
+        page_size: How many logs at most, 1 to 50.
+
+    Returns:
+        A list of dicts with id, name, description, updated_at, project_id and url.
+
+    Raises:
+        LogbookError: EntityCore refused the call.
+    """
     params = {"page_size": page_size, "order_by": "-update_date"}
     if search:
         words = [re.sub(r"([\\%_])", r"\\\1", word) for word in search.split()]
@@ -188,7 +321,23 @@ def list_logs(search=None, page_size=20):
 
 
 def create_log(name, description):
-    """Makes a log, unless the project has one with this exact name: then answers that one."""
+    """Makes a research log, or returns the log of the project that has this exact name.
+
+    EntityCore has no idempotency key, so the client looks for the name before it creates, and
+    again when the create got no answer.
+
+    Args:
+        name: The title, 1 to 300 characters.
+        description: The scientific question, at most 2000 characters.
+
+    Returns:
+        The log as in `list_logs`, plus already_exists.
+
+    Raises:
+        ValueError: The name or the description is too long, or the name is empty.
+        NoAnswer: The create got no answer and no log has this name.
+        LogbookError: EntityCore refused the call.
+    """
     name = name.strip()
     if not name or len(name) > 300 or len(description) > 2000:
         raise ValueError("A name of 1 to 300 characters and a description of at most 2000.")
@@ -201,32 +350,60 @@ def create_log(name, description):
         return {**found, "already_exists": True}
     try:
         log = call("POST", f"{ENTITYCORE}/research-log", json={"name": name, "description": description}).json()
-    except LogbookError as error:
-        found = existing() if error.status == 0 else None  # no answer: it may have been made
+    except NoAnswer:
+        found = existing()
         if not found:
             raise
         return {**found, "already_exists": True}
     return {**_summary(log), "already_exists": False}
 
 
-# ---------- pages and text (logbook service) ----------
 def list_pages(log_id):
-    """The pages in order: id, kind (main or section), title. The first call of a writer makes the main page."""
+    """Lists the pages of a log, in order.
+
+    The first call by someone who may write makes the main page.
+
+    Args:
+        log_id: The id of the log.
+
+    Returns:
+        A list of dicts with id, kind, title and position. kind is "main" or "section".
+
+    Raises:
+        LogbookError: The service refused the call. 404 means the log is not in this project.
+    """
     pages = [{k: p[k] for k in ("id", "kind", "title", "position")}
              for p in call("GET", f"{LOGBOOK}/research/{log_id}").json()["pages"]]
-    _pages[log_id] = pages
+    _pages_by_log[log_id] = pages
     return pages
 
 
 def _find_page(log_id, section):
-    for page in _pages.get(log_id) or []:
+    """Returns the listed page of a section, or the main page for no section. None when absent."""
+    for page in _pages_by_log.get(log_id) or []:
         if (section is None and page["kind"] == "main") or (section and page["title"].strip().lower() == section.strip().lower()):
             return page
     return None
 
 
 def page_of(log_id, section=None):
-    """The id of the main page (no section) or of the section page with that title; the section is made if missing."""
+    """Returns the id of a page, and makes the section page when the log has none with that title.
+
+    Titles are compared without case. The pages of a log are listed once and kept, then listed
+    again only when the section is not among them.
+
+    Args:
+        log_id: The id of the log.
+        section: The title of a section page, for example "Results". None means the main page.
+            Never pass "Main".
+
+    Returns:
+        The page id.
+
+    Raises:
+        ValueError: The title is empty or longer than 300 characters.
+        LogbookError: The service refused the call. 403 means you may only read this log.
+    """
     page = _find_page(log_id, section) or (list_pages(log_id) and _find_page(log_id, section))
     if page:
         return page["id"]
@@ -242,10 +419,24 @@ def page_of(log_id, section=None):
 
 
 def read(page_id, start=0, limit=40, width=None):
-    """Blocks `start` to `start + limit` of a page: index, id, type, rev, markdown.
+    """Reads some blocks of a page.
 
-    `width`: cut each markdown to that many characters, to find a block cheaply. Read without
-    `width` the blocks you will replace: a replace needs the whole text.
+    The markdown is the text as the service keeps it. An underscore comes back escaped and a
+    table comes back aligned again. To change a block, edit the text you read and send it back.
+
+    Args:
+        page_id: The id of the page, from `page_of`.
+        start: The index of the first block to return.
+        limit: How many blocks at most.
+        width: Cut each markdown to this many characters. Use it to find a block. Read a block
+            without it before you replace it, since a replace needs the whole text.
+
+    Returns:
+        A dict with total, next_start and blocks. next_start is None on the last part. Each
+        block has index, id, type, rev and markdown.
+
+    Raises:
+        LogbookError: The service refused the call. 404 means no such page in this project.
     """
     blocks = call("GET", f"{LOGBOOK}/page/{page_id}/content").json()["blocks"]
     part = [{"index": start + i, **b} for i, b in enumerate(blocks[start:start + limit])]
@@ -256,10 +447,27 @@ def read(page_id, start=0, limit=40, width=None):
 
 
 def edit(page_id, ops):
-    """Applies 1 to 50 operations in order, all or none:
+    """Applies operations to a page, in order, all or none.
 
-    {"append": md} | {"insertAfter": id, "markdown": md} | {"insertBefore": id, "markdown": md}
-    | {"replace": id, "rev": rev, "markdown": md} | {"delete": id, "rev": rev}
+    Args:
+        page_id: The id of the page, from `page_of`.
+        ops: A list of 1 to 50 operations, with 1 MB of markdown at most in total. Each is one of
+            {"append": markdown}
+            {"insertAfter": block_id, "markdown": markdown}
+            {"insertBefore": block_id, "markdown": markdown}
+            {"replace": block_id, "rev": rev, "markdown": markdown}
+            {"delete": block_id, "rev": rev}
+            block_id and rev come from `read`.
+
+    Returns:
+        A dict with page_id, blocks and already_sent. blocks lists the id, type and rev of each
+        block written. already_sent is True when this same edit was applied before.
+
+    Raises:
+        ValueError: Too many operations, too much text, an empty text, or a credential in the
+            text. No call is made.
+        LogbookError: The service refused the edit. 409 with type "block-changed" means someone
+            changed the block since you read it. 409 "block-missing" means it is gone.
     """
     if not isinstance(ops, list) or not 1 <= len(ops) <= MAX_OPS:
         raise ValueError(f"1 to {MAX_OPS} operations per call: split it.")
@@ -278,12 +486,32 @@ def edit(page_id, ops):
 
 
 def write(log_id, markdown, section=None):
-    """Adds an entry at the end of a section page (made if missing), or of the main page with no section."""
+    """Adds an entry at the end of a page.
+
+    Args:
+        log_id: The id of the log.
+        markdown: The entry.
+        section: The title of the section page, made when missing. None means the main page.
+
+    Returns:
+        The answer of `edit`.
+
+    Raises:
+        ValueError: The entry is empty, too long, or holds a credential.
+        LogbookError: The service refused the write.
+    """
     return edit(page_of(log_id, section), [{"append": markdown}])
 
 
-# ---------- the topic folder ----------
 def _manifest(folder):
+    """Reads the manifest of a topic folder.
+
+    Returns:
+        A dict with log_id and project_id, or None when the folder has no manifest.
+
+    Raises:
+        ManifestError: The manifest is not valid.
+    """
     path = folder / "manifest.json"
     if not path.exists():
         return None
@@ -291,24 +519,48 @@ def _manifest(folder):
         data = json.loads(path.read_text())
         return {"log_id": data["research_log_id"], "project_id": data["project_id"]}
     except (ValueError, KeyError, TypeError):
-        raise RuntimeError(f"{path} cannot be read. Do not edit or delete it: tell the user.") from None
+        raise ManifestError(f"{path} cannot be read. Do not edit or delete it: tell the user.") from None
 
 
 def find_folder(log_id):
-    """The folder of the log in the sandbox, or None."""
+    """Returns the topic folder of a log in the sandbox, or None when it has none.
+
+    The folder is the one under /home/jovyan whose manifest names this log. A folder with a
+    manifest that cannot be read belongs to no log.
+
+    Args:
+        log_id: The id of the log.
+    """
     for path in sorted(HOME.glob("*/manifest.json")):
         try:
             if _manifest(path.parent)["log_id"] == log_id:
                 return path.parent
-        except RuntimeError:
-            continue  # another topic's broken manifest does not stop this log
+        except ManifestError:
+            continue
     return None
 
 
 def open_folder(log_id, topic=None, adopt=False):
-    """The log's folder: the one it has, or a new /home/jovyan/<topic>/ with plots/, results/, code/.
+    """Returns the topic folder of a log, and makes it when the log has none.
 
-    `adopt=True` only after the user said a folder with no manifest holds this log's work.
+    A new folder is /home/jovyan/<topic>/ with plots/, results/ and code/, and a manifest.json
+    that ties it to the log and the project.
+
+    Args:
+        log_id: The id of the log.
+        topic: The name of a new folder, in kebab-case, 2 to 63 characters. Needed only when the
+            log has no folder yet.
+        adopt: Take a folder that has files and no manifest. Pass True only after the user said
+            that the folder holds the work of this log.
+
+    Returns:
+        The folder, a `pathlib.Path`.
+
+    Raises:
+        LookupError: The log has no folder and no topic was given.
+        ValueError: The topic is not kebab-case.
+        FileExistsError: The folder belongs to another log, or it has files and no manifest.
+        ManifestError: The manifest of that folder cannot be read.
     """
     folder = find_folder(log_id)
     if folder:
@@ -331,22 +583,37 @@ def open_folder(log_id, topic=None, adopt=False):
 
 
 def _write_whole(path, data):
-    """Never leaves half a file: written beside it, then moved over it."""
+    """Writes a file so that a reader sees the old file or the new one, never half of it."""
     part = path.with_name(path.name + ".part")
     part.write_bytes(data)
     os.replace(part, path)
 
 
 def open_log(log_id, topic=None):
-    """Everything a session needs of a log, in one call: its url, folder, pages and saved files."""
+    """Returns what a session needs of a log, with one function call.
+
+    Args:
+        log_id: The id of the log.
+        topic: The name of a new topic folder, as in `open_folder`. Needed only when the answer
+            has folder None.
+
+    Returns:
+        A dict with url, folder, next, pages and files. folder is None when the log has no
+        folder yet, and next then names the call to make. pages is the answer of `list_pages`
+        and files the answer of `list_files`.
+
+    Raises:
+        ValueError, FileExistsError, ManifestError: As in `open_folder`.
+        LogbookError: The service refused a call.
+    """
     folder = find_folder(log_id) or (open_folder(log_id, topic) if topic else None)
     return {"url": url_of(log_id), "folder": str(folder) if folder else None,
             "next": None if folder else "No folder yet: open_log(log_id, topic='<kebab-case topic>').",
             "pages": list_pages(log_id), "files": list_files(log_id)}
 
 
-# ---------- files (the log's files, in EntityCore) ----------
 def _sha256(path):
+    """Returns the SHA-256 of a file in hex, read 1 MB at a time."""
     digest = hashlib.sha256()
     with path.open("rb") as f:
         for chunk in iter(lambda: f.read(1 << 20), b""):
@@ -355,15 +622,39 @@ def _sha256(path):
 
 
 def _split_saved(name):
-    """plots/rate.3fa9c1d2e4b7.png -> (plots/rate.png, 3fa9c1d2e4b7). No hash part: (name, None)."""
-    match = re.fullmatch(rf"(.*?)\.([0-9a-f]{{{HASH_LENGTH}}})(\.[^./]*)?", name)
+    """Splits a saved name into its name in the folder and its hash.
+
+    "plots/rate.3fa9c1d2e4b7.png" gives ("plots/rate.png", "3fa9c1d2e4b7"). A name with no hash
+    gives (name, None).
+    """
+    match = re.fullmatch(rf"(.*?)\.([0-9a-f]{{{SAVED_NAME_HASH_LENGTH}}})(\.[^./]*)?", name)
     return (match[1] + (match[3] or ""), match[2]) if match else (name, None)
 
 
 def save_file(log_id, path):
-    """Saves a file of the log's folder to the log. Answers its saved name: use that exact name in the entry.
+    """Saves a file of the topic folder to the log, where the whole project can open it.
 
-    Save only after the run that writes the file has ended. The same content saved again uploads nothing.
+    The service names the file after its content, so plots/rate.png becomes
+    plots/rate.3fa9c1d2e4b7.png. A saved file is never replaced. The same content saved again
+    uploads nothing, and changed content gets a new name. Save a file only after the run that
+    writes it has ended.
+
+    Args:
+        log_id: The id of the log.
+        path: The file, inside the topic folder of the log. At most 5 GiB.
+
+    Returns:
+        A dict with name, size, already_saved and url. Use name, the saved name, in the entry
+        that shows the file.
+
+    Raises:
+        LookupError: The log has no topic folder yet.
+        ValueError: The file is outside the topic folder, is the manifest, or is too large.
+        PermissionError: The log is in another project than the one you work in.
+        FileNotFoundError: The path is not a file.
+        RuntimeError: The file changed while it was being saved.
+        NoAnswer: Storage did not answer. Saving again is safe.
+        LogbookError: The service or storage refused the file.
     """
     path = pathlib.Path(path).resolve()
     folder = find_folder(log_id)
@@ -391,27 +682,45 @@ def save_file(log_id, path):
         raise changed
     answer = call("POST", f"{LOGBOOK}/research/{log_id}/upload", json=body, key=key_of(log_id, body)).json()
     upload = answer["upload"]
-    for attempt in range(3 if upload else 0):
+    for attempt in range(UPLOAD_TRIES if upload else 0):
+        last = attempt == UPLOAD_TRIES - 1
         try:
             with path.open("rb") as f:
                 put = requests.put(_storage(upload["url"]), data=f, headers=upload["headers"], timeout=(10, 3600))
         except (requests.ConnectionError, requests.Timeout):
-            if attempt == 2:
-                raise LogbookError(0, f"Storage did not answer. Save {rel} again: it is safe.") from None
+            if last:
+                raise NoAnswer(f"Storage did not answer. Save {rel} again: it is safe.") from None
             time.sleep(2**attempt)
             continue
         if put.status_code in (200, 412):  # 412: these very bytes were saved in between
             break
         if put.status_code == 400 or path.stat().st_mtime_ns != before.st_mtime_ns:
             raise changed  # storage takes only the bytes of the hash it signed
-        if put.status_code < 500 or attempt == 2:
+        if put.status_code < 500 or last:
             raise LogbookError(put.status_code, f"Storage refused {rel}: {put.text[:300]}")
         time.sleep(2**attempt)
     return {"name": answer["path"], "size": before.st_size, "already_saved": upload is None, "url": url_of(log_id)}
 
 
 def save_and_show(log_id, path, caption, section="Results"):
-    """Saves a file and adds the entry that shows it, under `section`, with `caption` saying what it shows."""
+    """Saves a file and adds the entry that shows it.
+
+    An image becomes a figure with the caption. Any other file becomes a file block, followed
+    by the caption.
+
+    Args:
+        log_id: The id of the log.
+        path: The file, inside the topic folder of the log.
+        caption: What the file shows, in scientific terms.
+        section: The section page that gets the entry.
+
+    Returns:
+        The answer of `save_file`, plus entry, the answer of `write`.
+
+    Raises:
+        ValueError: The caption is empty.
+        Everything `save_file` and `write` raise.
+    """
     if not caption.strip():
         raise ValueError("Say in the caption what the file shows.")
     saved = save_file(log_id, path)
@@ -424,13 +733,26 @@ def save_and_show(log_id, path, caption, section="Results"):
 
 
 def _files_folder(log_id):
+    """Returns the id of the EntityCore folder that holds the files of a log, or None."""
     log = call("GET", f"{ENTITYCORE}/research-log/{log_id}").json()
     return next((a["id"] for a in log.get("assets", []) if a.get("label") == "research_log_files"
                  and a.get("is_directory") and a.get("status") == "created"), None)
 
 
 def list_files(log_id):
-    """The files saved to the log, a colleague's too: name, local_name, size, newest, in_folder."""
+    """Lists the files saved to a log, by you and by colleagues.
+
+    Args:
+        log_id: The id of the log.
+
+    Returns:
+        A list of dicts with name, local_name, size, last_modified, newest and in_folder, sorted
+        by name. local_name is the name without its hash. newest is True for the latest version
+        of a local_name. in_folder is True when the topic folder has a file at local_name.
+
+    Raises:
+        LogbookError: EntityCore refused the call.
+    """
     assets = _files_folder(log_id)
     if assets is None:
         return []
@@ -448,10 +770,29 @@ def list_files(log_id):
 
 
 def fetch_file(log_id, name, path=None, overwrite=False):
-    """Copies a saved file into the log's folder: plots/rate.<hash>.png goes to plots/rate.png.
+    """Copies a saved file into the topic folder of its log.
 
-    Nothing is downloaded when that file is there already. A different file at the target is kept
-    unless `overwrite=True`.
+    The bytes are written beside the target, checked against the hash in the saved name, then
+    moved into place. Nothing is downloaded when the target already holds that content.
+
+    Args:
+        log_id: The id of the log.
+        name: The saved name, from `list_files`.
+        path: Where the copy goes, inside the topic folder. Default is the name without its
+            hash, so plots/rate.3fa9c1d2e4b7.png goes to plots/rate.png.
+        overwrite: Replace a file at the target that holds other content. Pass True only when
+            the user agrees to lose that file.
+
+    Returns:
+        A dict with name, path, size and already_there.
+
+    Raises:
+        LookupError: The log has no topic folder yet.
+        ValueError: The target is outside the topic folder, or is the manifest.
+        FileExistsError: The target holds other content and overwrite is False.
+        FileNotFoundError: The log has no saved file with this name.
+        NoAnswer: The download broke off or arrived damaged. Fetching again is safe.
+        LogbookError: EntityCore or storage refused the download.
     """
     folder = find_folder(log_id)
     if folder is None:
@@ -465,15 +806,16 @@ def fetch_file(log_id, name, path=None, overwrite=False):
             return {"name": name, "path": str(target), "size": target.stat().st_size, "already_there": True}
         if not overwrite:
             raise FileExistsError(f"{target} holds other content. Give another path, or overwrite=True if the user agrees.")
+    missing = FileNotFoundError(f"{name} is not saved in this log: see list_files(log_id).")
     assets = _files_folder(log_id)
     if assets is None:
-        raise FileNotFoundError(f"{name} is not saved in this log: see list_files(log_id).")
+        raise missing
     try:
         found = call("GET", f"{ENTITYCORE}/research-log/{log_id}/assets/{assets}/download",
                      params={"asset_path": name}, allow_redirects=False)
     except LogbookError as error:
         if error.status == 404:
-            raise FileNotFoundError(f"{name} is not saved in this log: see list_files(log_id).") from None
+            raise missing from None
         raise
     target.parent.mkdir(parents=True, exist_ok=True)
     part = target.with_name(target.name + ".part")
@@ -481,7 +823,7 @@ def fetch_file(log_id, name, path=None, overwrite=False):
     try:
         with requests.get(_storage(found.headers["location"]), stream=True, timeout=(10, 600)) as r:
             if r.status_code == 404:  # EntityCore redirects without looking: storage is the one that knows
-                raise FileNotFoundError(f"{name} is not saved in this log: see list_files(log_id).")
+                raise missing
             if r.status_code >= 400:
                 raise LogbookError(r.status_code, f"Storage refused the download of {name}.")
             with part.open("wb") as f:
@@ -489,16 +831,18 @@ def fetch_file(log_id, name, path=None, overwrite=False):
                     digest.update(chunk)
                     f.write(chunk)
         if wanted and not digest.hexdigest().startswith(wanted):
-            raise LogbookError(0, f"{name} arrived damaged. Fetch it again.")
+            raise NoAnswer(f"{name} arrived damaged. Fetch it again.")
         os.replace(part, target)
     except (requests.ConnectionError, requests.Timeout):
-        raise LogbookError(0, f"The download of {name} broke off. Fetch it again.") from None
+        raise NoAnswer(f"The download of {name} broke off. Fetch it again.") from None
     finally:
         part.unlink(missing_ok=True)
     return {"name": name, "path": str(target), "size": target.stat().st_size, "already_there": False}
 
 
 def _selfcheck():
+    """Checks, with no network, the parts that are easy to break: names, guards and retries."""
+    global _token_id
     assert key_of("a", [1]) == key_of("a", [1]) != key_of("a", [2])
     assert _split_saved("plots/rate.3fa9c1d2e4b7.png") == ("plots/rate.png", "3fa9c1d2e4b7")
     assert _split_saved("notes.3fa9c1d2e4b7") == ("notes", "3fa9c1d2e4b7")
@@ -512,6 +856,51 @@ def _selfcheck():
         except ValueError:
             continue
         raise AssertionError(f"edit accepted {str(bad)[:40]}")
+
+    class Answer:
+        def __init__(self, status):
+            self.status_code, self.headers, self.text = status, {"retry-after": "0"}, ""
+
+        def json(self):
+            return {"data": {"access_token": "t", "expires_in": 3600}, "type": "x"}
+
+    def answers(*statuses):
+        """Fakes the network: each call gets the next status, or raises it when it is an error."""
+        queue = list(statuses)
+        sent = []
+
+        def request(*args, **kw):
+            sent.append(args)
+            status = queue.pop(0)
+            if isinstance(status, Exception):
+                raise status
+            return Answer(status)
+
+        _http.request = request
+        return sent
+
+    real = _http.request, _http.post, time.sleep, _token_id
+    _http.post, time.sleep, _token_id = (lambda *a, **k: Answer(200)), (lambda s: None), "id"
+    try:
+        sent = answers(*[503] * (TRIES - 1), 401, 200)
+        assert call("GET", "u").status_code == 200 and len(sent) == TRIES + 1
+        sent = answers(*[503] * TRIES)
+        try:
+            call("GET", "u")
+            raise AssertionError("a busy service gave no error")
+        except LogbookError as error:
+            assert error.status == 503 and len(sent) == TRIES
+        sent = answers(requests.ConnectionError())
+        try:
+            call("POST", "u")
+            raise AssertionError("a lost write gave no error")
+        except NoAnswer:
+            assert len(sent) == 1
+        sent = answers(requests.ConnectionError(), 200)
+        assert call("POST", "u", key="k" * 8).status_code == 200 and len(sent) == 2
+    finally:
+        _http.request, _http.post, time.sleep, _token_id = real
+        _token.update(value=None, until=0.0)
     print("obi_logbook", VERSION, "self-check ok")
 
 
