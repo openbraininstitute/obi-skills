@@ -26,8 +26,8 @@ download media to bypass a blocked preview.
 
 1. Write and verify the output on OBI under `/home/jovyan/<topic>/plots/` or
    `results/`. Keep analysis code under `code/`. Use OBI's execution tools for
-   this work. The logbook is the project's research log, written with the
-   `logbook-*` tools (see [obi-logbook](../../obi-logbook/SKILL.md)); there is no
+   this work. The logbook is the project's research log, written from the OBI sandbox with the
+   helper of [obi-logbook](../../obi-logbook/SKILL.md); there is no
    logbook file to transfer.
 2. Call `{obi}:get-sandbox-download-url` with the absolute path of one file.
    Fetch the bytes through its returned `fetch_url`. This ticket URL needs no

@@ -68,7 +68,7 @@ The input directories (`circuit-original/`, `circuit-disease/`) and the per-cond
 
 **Use `topic_dir` as the root for every OBI sandbox path for the rest of the conversation.**
 
-Then find or create the research log with `logbook-list` / `logbook-create`, following [[obi-logbook]] — that skill owns the mechanics (the `logbook-*` tools, add-as-you-go discipline, and the rule that only science goes in, never HTTP/auth/tooling detail). Name the log `<Disease> modeling: <circuit>` and give the scientific question as its description. Use the disease-modeling section set below in place of the generic one, one `logbook-add-entry` per section:
+Then find or create the research log with `list_logs` / `create_log`, following [[obi-logbook]] — that skill owns the mechanics (its helper, run in the sandbox, add-as-you-go discipline, and the rule that only science goes in, never HTTP/auth/tooling detail). Name the log `<Disease> modeling: <circuit>` and give the scientific question as its description. Use the disease-modeling section set below in place of the generic one, one `add_entry` per section:
 
 ```markdown
 ## Rationale            <!-- why this disease mechanism, why a circuit model can address it -->
@@ -80,7 +80,7 @@ Then find or create the research log with `logbook-list` / `logbook-create`, fol
 ## Next Steps
 ```
 
-Write it only with the `logbook-*` tools — never a `logbook.md` file, on the OBI sandbox or in the Anthropic sandbox. Never wait until the end to fill it in.
+Write it only with the helper of [[obi-logbook]], run in the OBI sandbox — never a `logbook.md` file, on the OBI sandbox or in the Anthropic sandbox. Never wait until the end to fill it in.
 
 ---
 
@@ -103,7 +103,7 @@ Use Claude's **built-in** search tools — do **not** assume any external search
 
 **Guardrail:** For every parameter you use, record the source (authors, year, DOI or URL) in the logbook. Never use an unattributed parameter.
 
-After searching, add the findings as one `logbook-add-entry`:
+After searching, add the findings as one `add_entry`:
 ```
 ## Literature Parameters
 - <parameter>: <change> in <cell type/region> (Author et al. Year, doi:...)
@@ -182,10 +182,10 @@ curl -sS -H "Authorization: Bearer <token>" "<url>" \
 present_files(filepaths=["/mnt/user-data/outputs/comparison.png"])
 ```
 
-Repeat for every plot. Save each plot that matters to the research log with `logbook-save-file`, so colleagues see it too. Then add the last entries to the log:
+Repeat for every plot. Save each plot that matters to the research log with `save_file`, so colleagues see it too. Then add the last entries to the log:
 
 ```
-# logbook-add-entry
+# add_entry
 ## Results Summary
 - Control: ...
 - Disease: ...
@@ -203,7 +203,7 @@ Give the user the `url` of the research log in the same message as the plots. Th
 
 - **Always cite literature** for every biophysical parameter used. Never apply a change without a reference.
 - **Log the science, not the plumbing** — per [[obi-logbook]]. The logbook records the mechanism, parameters, protocol, numbers, and interpretation; never endpoints, tokens, sandbox restarts, or workarounds.
-- **Simulations run on OBI, not in the Anthropic sandbox.** The Anthropic sandbox is for light glue work (curl, file bridging) only. The logbook is the research log, written only with the `logbook-*` tools (Step 0).
+- **Simulations run on OBI, not in the Anthropic sandbox.** The Anthropic sandbox is for light glue work (curl, file bridging) only. The logbook is the research log, written only with the helper of [[obi-logbook]] (Step 0).
 - **Save all code** you write to `{topic_dir}/code/` for reproducibility.
 - **One file per `get-sandbox-download-url` call.** For multiple plots, call it once per file or `tar` them first.
 - **Tokens are short-lived** — fetch the download URL immediately before curling; do not cache across turns.
@@ -276,7 +276,7 @@ In the Step 4 presentation message, the three things worth linking are:
 
 - **The entities** — `https://{domain}/app/entity/{id}` for the source circuit, the registered modified circuit, and the simulation campaigns for both the control and the perturbed condition. Link them at first mention in the summary, and link the id cells in the logbook's provenance table.
 - **The launched campaigns** — `https://{domain}/app/virtual-lab/{vlab_id}/{project_id}/workflows?tactivity=simulate&ttype={simulation_type}`, with `{simulation_type}` matching the circuit's scale (`small_microcircuit_simulation` for the small circuits this skill favours; see [[obi-links]] for the full table). Both parameters are required.
-- **The research log** — its `url`, from `logbook-create` or `logbook-list`.
+- **The research log** — its `url`, from `create_log` or `list_logs`.
 - **The sandbox files** — plots and result files: take the `download_url` already fetched for the bridging step and swap `/files/` for `/lab/tree/`, keeping the rest of the path (`home/jovyan` included). Give the link *alongside* the bridged file, not instead of it — the artifact is what the user reads, the link is how they get back to the original.
 
 The logbook itself keeps entity links and the names of saved files; JupyterLab URLs, download URLs, and tokens stay out of it.
