@@ -18,8 +18,8 @@ The logbook is the project's **research log**: one shared, live record in the OB
 
 | What | Where it goes | How |
 |---|---|---|
-| The logbook text | The research log | `add_entry`, `edit` |
-| Plots, results, inputs, scripts | The research log's files, in EntityCore | `save_file` from the topic folder, then one entry that shows it |
+| The logbook text | The research log | `lb.write`, `lb.edit` |
+| Plots, results, inputs, scripts | The research log's files, in EntityCore | `lb.save_and_show` from the topic folder: it saves the file and adds the entry that shows it |
 | Scratch files | The sandbox, under `{topic_dir}` | They stay there; nobody else needs them |
 
 - **No `logbook.md`.** Never create or append to a logbook file in the sandbox. When another OBI skill shows `logbook.md` in a folder layout, appends to it, or hands the file to the user, do what this skill says instead.
@@ -71,280 +71,95 @@ One exception, scientific in nature: **a technical fact that changes the scienti
 
 | | In the logbook? |
 |---|---|
-| **Entity links** — `https://{domain}/app/entity/{id}` | **Yes.** Provenance IDs are science; make the id cells in the provenance table links so a reader can open the entity. Use the domain of the environment the work ran against. |
-| **Saved files** — plots, results, inputs, scripts | **Yes, saved with `save_file`.** Refer to them by the exact name it returns (`plots/rate.3fa9c1d2e4b7.png`): that name is that exact file, for ever. A sandbox path is not a link: nobody but the user can open it. |
+| **Entity links** — `https://{domain}/app/entity/{id}` | **Yes.** Provenance IDs are science; make the id cells in the provenance table links so a reader can open the entity. Use the domain of the environment the work ran against: the one at the start of the log's `url`. |
+| **Saved files** — plots, results, inputs, scripts | **Yes, saved with `lb.save_and_show`.** Refer to them by the exact name it returns (`plots/rate.3fa9c1d2e4b7.png`): that name is that exact file, for ever. A sandbox path is not a link: nobody but the user can open it. |
 | **Workflow activity links** | **No.** Session plumbing — hand them to the user in the reply instead. |
 | **Download URLs, tokens, consent URLs** | **Never.** Credentials, not provenance — see "What never goes in" above. |
 
 ## Calling the research log
 
-There are no logbook tools. The research log is a platform API like the others: you call it over HTTP **from the sandbox** (`execute-python`), with the user's token, as [[obi-sandbox-auth]] describes.
+There are no logbook tools. The research log is a platform API like the others: you call it over HTTP **from the OBI sandbox** (`{obi}:execute-python`), as the user, with the token of [[obi-sandbox-auth]]. `{obi}` is the connected OBI server, whatever it is named here.
 
-| Service | Base URL | What it holds |
-|---|---|---|
-| Logbook service | `https://<obi-host>/api/logbook/v1` | The pages of a log and their text, file uploads |
-| EntityCore | `https://<obi-host>/api/entitycore` | The list of research logs, and their saved files |
+**You never write the HTTP calls yourself.** This skill ships a tested client, [`scripts/obi_logbook.py`](scripts/obi_logbook.py). It is installed once in the user's sandbox home and used from then on. It exists because the calls are easy to get subtly wrong (a retry that adds an entry twice, half a file uploaded, a token in the log), and a wrong call here is seen by the whole project at once.
 
-Every call sends these headers:
+### Set up, at session start
 
-| Header | Value |
-|---|---|
-| `Authorization` | `Bearer <access token>`: minted as [[obi-sandbox-auth]] says (Trigger 2), never written anywhere |
-| `virtual-lab-id`, `project-id` | The project of the log |
-| `x-request-origin` | JSON `{"client": "<your client>", "surface": "mcp"}`, e.g. `{"client": "claude-code", "surface": "mcp"}`. It labels your entries with your agent (`bob-claude`). Optional fields: `clientVersion`, `model`, `sessionId` |
-| `idempotency-key` | Required on every logbook `POST`: 8 to 128 characters of `A-Z a-z 0-9 _ . : -`. The same key with the same body is applied once, however often it is sent |
+Do these in order, before any scientific work. Each is one call.
 
-### The helper
-
-At session start, after the token exchange of [[obi-sandbox-auth]], run this once in the sandbox's kernel. Set `TOKEN_ID` to the persistent token id and `ORIGIN` to your own client name. Every call below uses these functions; never call the endpoints by hand.
+**1. Load the client.** In `{obi}:execute-python`:
 
 ```python
-import hashlib, json, os, pathlib, re, time
-import requests
-
-ENV = os.environ.get("OBI_ENVIRONMENT", "production")
-ENTITYCORE = (os.environ.get(f"ENTITYSDK_{ENV.upper()}_API_URL") or {
-    "production": "https://cell-a.openbraininstitute.org/api/entitycore",
-    "staging": "https://staging.cell-a.openbraininstitute.org/api/entitycore",
-}[ENV]).rstrip("/")
-HOST = ENTITYCORE.removesuffix("/api/entitycore")
-LOGBOOK = HOST + "/api/logbook/v1"
-WEB = {"production": "https://www.openbraininstitute.org", "staging": "https://staging.openbraininstitute.org"}[ENV] \
-    if HOST.startswith("https://") else "http://localhost:5173"  # local stack: the web app on this machine
-HOME = pathlib.Path("/home/jovyan")
-TOKEN_ID = None  # the persistent token id from obi-sandbox-auth (Trigger 1); None: OBI_ACCESS_TOKEN
-ORIGIN = json.dumps({"client": "claude-code", "surface": "mcp"})  # your own client name
-PROJECT = (os.environ["OBI_VLAB_ID"], os.environ["OBI_PROJECT_ID"])  # change only on the user's yes
-
-
-class LogbookError(Exception):
-    def __init__(self, status, problem):
-        self.status, self.problem = status, problem
-        kind = problem.get("type") if isinstance(problem, dict) else None
-        detail = problem.get("detail") or problem.get("title") if isinstance(problem, dict) else problem
-        self.type = kind
-        super().__init__(f"{status} {kind or ''}: {str(detail)[:500]}")
-
-
-def token():
-    if TOKEN_ID is None:
-        return os.environ["OBI_ACCESS_TOKEN"]
-    r = requests.post(f"{HOST}/api/auth-manager/v1/access-token", headers={"id": TOKEN_ID}, timeout=30)
-    r.raise_for_status()
-    return r.json()["data"]["access_token"]
-
-
-def key_of(*parts):
-    """An Idempotency-Key made from the content: the same call sent again is applied once."""
-    return hashlib.sha256(json.dumps(parts, sort_keys=True).encode()).hexdigest()
-
-
-def call(method, url, *, key=None, **kw):
-    """One call to the logbook or EntityCore. Retries 429/503 only when that is safe."""
-    headers = {"virtual-lab-id": PROJECT[0], "project-id": PROJECT[1], "x-request-origin": ORIGIN}
-    if key:
-        headers["idempotency-key"] = key  # same key, same body: applied once, however often sent
-    safe = method == "GET" or key is not None
-    for attempt in range(5):
-        headers["authorization"] = "Bearer " + token()
-        r = requests.request(method, url, headers=headers, timeout=60, **kw)
-        if not (safe and r.status_code in (429, 503)):
-            break
-        time.sleep(float(r.headers.get("retry-after") or min(2 ** attempt, 8)))
-    if r.status_code >= 400:
-        try:
-            raise LogbookError(r.status_code, r.json())
-        except ValueError:
-            raise LogbookError(r.status_code, r.text[:500]) from None
-    return r
-
-
-def storage_url(url):
-    """Local stack only: storage signs for localhost:4566, which the sandbox reaches through the gateway host."""
-    return url if HOST.startswith("https://") else url.replace("//localhost:4566", f"//{HOST.split('//')[1]}:4566", 1)
-
-
-def url_of(log_id, project=None):
-    vlab, proj = project or PROJECT
-    return f"{WEB}/app/virtual-lab/{vlab}/{proj}/logbook/{log_id}"
-
-
-# ---- logs (EntityCore) ----
-def list_logs(search=None, page_size=20):
-    params = {"page_size": page_size, "order_by": "-update_date"}
-    if search:
-        words = [w.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") for w in search.split()]
-        params["name__ilike"] = "%" + "%".join(words) + "%"
-    data = call("GET", f"{ENTITYCORE}/research-log", params=params).json()
-    return [{"id": l["id"], "name": l["name"], "description": l.get("description"),
-             "project_id": l["authorized_project_id"], "url": url_of(l["id"], (PROJECT[0], l["authorized_project_id"]))}
-            for l in data["data"]]
-
-
-def create_log(name, description):
-    log = call("POST", f"{ENTITYCORE}/research-log", json={"name": name, "description": description}).json()
-    return {"id": log["id"], "name": log["name"], "url": url_of(log["id"])}
-
-
-# ---- pages and text (logbook service) ----
-def list_pages(log_id):
-    """Opens the log (the first writer call makes its main page) and answers its pages in order."""
-    return [{k: p[k] for k in ("id", "kind", "title", "position")}
-            for p in call("GET", f"{LOGBOOK}/research/{log_id}").json()["pages"]]
-
-
-def create_page(log_id, title):
-    for p in list_pages(log_id):  # never make a section twice
-        if p["title"].strip().lower() == title.strip().lower():
-            return p
-    body = {"title": title, "kind": "section"}
-    p = call("POST", f"{LOGBOOK}/research/{log_id}/page", json=body, key=key_of(log_id, title.lower())).json()
-    return {k: p[k] for k in ("id", "kind", "title", "position")}
-
-
-def read(page_id):
-    """The page's blocks: id, type, rev, markdown. Print only what you need of it."""
-    return call("GET", f"{LOGBOOK}/page/{page_id}/content").json()["blocks"]
-
-
-def edit(page_id, ops):
-    """ops: append / insertAfter / insertBefore / replace (+rev) / delete (+rev). All or none."""
-    r = call("POST", f"{LOGBOOK}/page/{page_id}/content", json={"ops": ops}, key=key_of(page_id, ops))
-    return {"blocks": r.json()["blocks"], "already_sent": r.headers.get("idempotent-replayed") == "true"}
-
-
-def add_entry(page_id, markdown):
-    return edit(page_id, [{"append": markdown}])
-
-
-# ---- the topic folder ----
-def _manifest(folder):
-    marker = folder / "manifest.json"
-    return json.loads(marker.read_text()) if marker.exists() else None
-
-
-def open_folder(log_id, topic=None):
-    """The log's folder in the sandbox: found by its manifest.json, or made with `topic`."""
-    for marker in HOME.glob("*/manifest.json"):
-        if _manifest(marker.parent).get("research_log_id") == log_id:
-            return marker.parent
-    if topic is None:
-        raise LookupError("This log has no folder yet: call open_folder(log_id, topic='<kebab-case>').")
-    folder = HOME / topic
-    if _manifest(folder):
-        raise FileExistsError(f"{folder} belongs to another research log: choose a more specific topic.")
-    if folder.exists() and any(folder.iterdir()):
-        raise FileExistsError(f"{folder} exists with no manifest: ask the user if it holds this log's work, "
-                              "then call adopt_folder(log_id, topic).")
-    return adopt_folder(log_id, topic)
-
-
-def adopt_folder(log_id, topic):
-    folder = HOME / topic
-    for sub in ("plots", "results", "code"):
-        (folder / sub).mkdir(parents=True, exist_ok=True)
-    (folder / "manifest.json").write_text(json.dumps(
-        {"version": 1, "research_log_id": log_id, "virtual_lab_id": PROJECT[0], "project_id": PROJECT[1]}))
-    return folder
-
-
-# ---- files (saved to the log, in EntityCore) ----
-def save_file(log_id, path):
-    """Saves a file of the log's folder. Answers its saved name: use that name in the entry."""
-    path = pathlib.Path(path).resolve()
-    folder = open_folder(log_id)
-    rel = path.relative_to(folder)  # ValueError: the file is not in the log's folder
-    if rel.name == "manifest.json":
-        raise PermissionError("The manifest is never saved.")
-    if _manifest(folder)["project_id"] != PROJECT[1]:
-        raise PermissionError(f"This folder's log is in project {_manifest(folder)['project_id']}: ask the user.")
-    before = path.stat()
-    digest = hashlib.sha256()
-    with path.open("rb") as f:
-        for chunk in iter(lambda: f.read(1 << 20), b""):
-            digest.update(chunk)
-    body = {"name": path.name, "size": before.st_size, "sha256": digest.hexdigest()}
-    if rel.parent != pathlib.Path("."):
-        body["folder"] = rel.parent.as_posix()
-    answer = call("POST", f"{LOGBOOK}/research/{log_id}/upload", json=body, key=key_of(log_id, body)).json()
-    if answer["upload"]:
-        with path.open("rb") as f:
-            put = requests.put(storage_url(answer["upload"]["url"]), data=f, headers=answer["upload"]["headers"], timeout=3600)
-        if put.status_code == 400 or path.stat().st_mtime != before.st_mtime:
-            raise RuntimeError(f"{rel} changed while it was being saved: wait for the run to end, then save again.")
-        if put.status_code not in (200, 412):  # 412: the same bytes were saved in between, done
-            raise RuntimeError(f"Storage answered {put.status_code}: {put.text[:300]}")
-    return {"name": answer["path"], "already_saved": answer["upload"] is None}
-
-
-def _files_folder(log_id):
-    log = call("GET", f"{ENTITYCORE}/research-log/{log_id}").json()
-    return next((a["id"] for a in log["assets"] if a["label"] == "research_log_files"
-                 and a["is_directory"] and a["status"] == "created"), None)
-
-
-def list_files(log_id):
-    folder = _files_folder(log_id)
-    if folder is None:
-        return []
-    files = call("GET", f"{ENTITYCORE}/research-log/{log_id}/assets/{folder}/list").json()["files"]
-    return sorted(({"name": f["name"], "size": f["size"], "last_modified": f["last_modified"]}
-                   for f in files.values()), key=lambda f: f["name"])
-
-
-def fetch_file(log_id, name, path=None):
-    """Copies a saved file into the log's folder: plots/rate.<hash>.png goes to plots/rate.png."""
-    folder = open_folder(log_id)
-    local = re.sub(r"\.[0-9a-f]{12}(?=\.[^.]*$|$)", "", name)  # the saved name without its hash
-    target = pathlib.Path(path).resolve() if path else folder / local
-    target.relative_to(folder)  # ValueError: a copy goes only into the log's folder
-    files_folder = _files_folder(log_id)
-    if files_folder is None:
-        raise FileNotFoundError(f"{name} is not saved in this log.")
-    found = call("GET", f"{ENTITYCORE}/research-log/{log_id}/assets/{files_folder}/download",
-                 params={"asset_path": name}, allow_redirects=False)  # a redirect to storage, no token
-    r = requests.get(storage_url(found.headers["location"]), stream=True, timeout=600)
-    r.raise_for_status()
-    target.parent.mkdir(parents=True, exist_ok=True)
-    with target.open("wb") as f:
-        for chunk in r.iter_content(1 << 20):
-            f.write(chunk)
-    return {"name": name, "path": str(target), "size": target.stat().st_size}
+import sys; sys.path.insert(0, "/home/jovyan/obi-tools")
+import obi_logbook as lb
+print(lb.VERSION)
 ```
 
-What the helper does for you, so you do not do it again:
+It prints `1` → go to step 3. `ModuleNotFoundError`, or another version → step 2.
 
-- **Retries** a `503` (not stored yet) and a `429` (rate limited), only where it is safe: reads, and writes that carry an idempotency key.
-- **Makes each write's idempotency key from its content.** The very same entry sent twice is added once (`already_sent: True` the second time). An entry with any word changed is a new one.
-- **Raises `LogbookError`** for any other refusal, with `.status`, `.type` (see "Answers that need you") and the server's message.
-- **On the local stack** (`OBI_ENVIRONMENT` with an `ENTITYSDK_*_API_URL` that is not https), it reaches the web app and storage at their local addresses.
+**2. Install the client** (only when step 1 failed; the home is kept, so this is once per user, not per session):
 
-### The endpoints
+- `{obi}:execute-shell(command="mkdir -p /home/jovyan/obi-tools")`
+- `{obi}:get-sandbox-upload-url(path="/home/jovyan/obi-tools/obi_logbook.py")`, then PUT the file `scripts/obi_logbook.py` of this skill to that link from where you read this skill: `curl -X PUT --data-binary @<this skill's folder>/scripts/obi_logbook.py "<upload_url>"`. The bytes do not pass through you.
+- No way to PUT a local file (no shell on your side) → read `scripts/obi_logbook.py` and write it with `{obi}:execute-python`, exactly, character for character: `pathlib.Path("/home/jovyan/obi-tools/obi_logbook.py").write_text(<the file's text>)`.
+- Prove the copy: `{obi}:execute-shell(command="python /home/jovyan/obi-tools/obi_logbook.py")` must print `obi_logbook 1 self-check ok`. Anything else → the copy is damaged: install again. Then redo step 1 (after an `importlib.reload(lb)` if the kernel had an older one).
 
-For reference: the helper wraps all of them.
+**3. Configure it**, after the token exchange of [[obi-sandbox-auth]] (Trigger 1):
 
-| Helper | Call | Answer |
+```python
+lb.configure(client="<your client name>", token_id="<the persistent token id>")
+```
+
+- `client` is your own name in lower case (`claude-code`, `claude`, `cursor`, `chatgpt`, `codex`, …): your entries are shown under the user's name with a label made from it. `model` and `client_version` are optional.
+- It answers the environment, the ids of the lab and the project, the user it works as, and how many logs the project has. **Tell the user in one line which project the log will be written in**, by its name: `{obi}:get-default-virtual-lab-and-project` gives the names. It raises when the setup is not usable, and says what to do.
+- The kernel keeps `lb` for the session. After a kernel or sandbox restart, redo steps 1 and 3.
+
+### The functions
+
+All of `lb`. Ids are UUIDs, as the functions answer them.
+
+| Function | What it does | Answer |
 |---|---|---|
-| `list_logs(search=None, page_size=20)` | `GET /api/entitycore/research-log?order_by=-update_date&name__ilike=%words%` | logs: `id`, `name`, `description`, `project_id`, `url` |
-| `create_log(name, description)` | `POST /api/entitycore/research-log` | the new log: `id`, `name`, `url` |
-| `list_pages(log_id)` | `GET /api/logbook/v1/research/{log_id}` (the first writer call makes the main page) | pages in order: `id`, `kind` (`main` or `section`), `title`, `position` |
-| `create_page(log_id, title)` | `POST /api/logbook/v1/research/{log_id}/page` `{"title", "kind": "section"}` | the page (the one already there if a page has that title) |
-| `read(page_id)` | `GET /api/logbook/v1/page/{page_id}/content` | blocks in order: `id`, `type`, `rev`, `markdown` |
-| `edit(page_id, ops)` | `POST /api/logbook/v1/page/{page_id}/content` `{"ops": [...]}` | `blocks` (`id`, `type`, `rev` of the blocks written), `already_sent` |
-| `add_entry(page_id, markdown)` | the same, with one `append` | the same |
-| `save_file(log_id, path)` | `POST /api/logbook/v1/research/{log_id}/upload` `{"name", "folder", "size", "sha256"}`, then `PUT` the bytes to the presigned address it answers | `name` (the saved name), `already_saved` |
-| `list_files(log_id)` | `GET /api/entitycore/research-log/{log_id}`, then `…/assets/{folder}/list` | files: `name`, `size`, `last_modified` |
-| `fetch_file(log_id, name, path=None)` | `GET /api/entitycore/research-log/{log_id}/assets/{folder}/download?asset_path=<name>`, a redirect to storage | `name`, `path`, `size` |
-| `open_folder(log_id, topic=None)`, `adopt_folder(log_id, topic)` | the sandbox only: no call | the topic directory |
+| `lb.list_logs(search=None, page_size=20)` | The logs of the project, last changed first. `search`: words of the name, in order | each: `id`, `name`, `description`, `updated_at`, `project_id`, `url` |
+| `lb.create_log(name, description)` | Makes a log. If the project has one with this exact name, answers that one instead | the log, with `already_exists` |
+| `lb.open_log(log_id, topic=None)` | **Everything a session needs, in one call**: makes or finds the topic directory, lists the pages and the saved files | `url`, `folder`, `next` (the next call to make, or `None`), `pages`, `files` |
+| `lb.write(log_id, markdown, section=None)` | Adds an entry at the end of the section page with that title, made if it is missing. No `section`: the main page | `page_id`, `blocks` (`id`, `type`, `rev`), `already_sent` |
+| `lb.save_and_show(log_id, path, caption, section="Results")` | Saves a file and adds the entry that shows it, with the right syntax for an image or another file | `name` (the saved name), `size`, `already_saved`, `url`, `entry` (the answer of the write) |
+| `lb.read(page_id, start=0, limit=40, width=None)` | Blocks of a page. `width`: cut each text to that many characters, to find a block cheaply | `total`, `next_start` (not `None`: the page goes on), `blocks`: `index`, `id`, `type`, `rev`, `markdown` |
+| `lb.edit(page_id, ops)` | 1 to 50 operations in order, all or none (below) | `page_id`, `blocks`, `already_sent` |
+| `lb.page_of(log_id, section=None)` | The id of the main page or of a section page (made if missing) | the page id |
+| `lb.list_pages(log_id)` | The pages in order | each: `id`, `kind` (`main` or `section`), `title`, `position` |
+| `lb.save_file(log_id, path)` | Saves a file with no entry (use `save_and_show` unless you write the entry yourself) | `name`, `size`, `already_saved`, `url` |
+| `lb.list_files(log_id)` | The files saved to the log, a colleague's too | each: `name`, `local_name`, `size`, `last_modified`, `newest`, `in_folder` |
+| `lb.fetch_file(log_id, name, path=None, overwrite=False)` | Copies a saved file into the topic directory | `name`, `path`, `size`, `already_there` |
+| `lb.open_folder(log_id, topic=None, adopt=False)` | The topic directory alone (`open_log` calls it) | the folder |
 
-The `ops` of `edit`, applied in order, all or none:
+The `ops` of `lb.edit`:
 
 - `{"append": "<markdown>"}` adds at the end of the page.
 - `{"insertAfter": "<block id>", "markdown": "…"}` and `{"insertBefore": "<block id>", "markdown": "…"}` add next to a block.
 - `{"replace": "<block id>", "rev": "<rev>", "markdown": "…"}` rewrites a block; it keeps its id, and only the words that changed lose their author.
 - `{"delete": "<block id>", "rev": "<rev>"}` removes a block.
 
-Limits: 1 to 50 operations and 1 MB of markdown per call; a saved file at most 5 GiB.
+Limits: 50 operations and 1 MB of markdown per call; a saved file at most 5 GiB.
+
+Three facts about pages and blocks:
+
+- **The main page is reached only with no `section`.** Its title is `Main`: never pass `section="Main"`, that would make a second page.
+- **`lb.read` gives the service's own markdown**, not your characters: `_` comes back as `\_`, a table comes back re-aligned. To change a block, edit the text you read and send that back as it is. To find a block, search for words, not for symbols.
+- **A `rev` is a hash of the block's text**, valid for that block only. Two blocks with the same text have the same `rev`; it does not mean they are one block.
+
+### What the client guarantees
+
+So you do not do these yourself, and do not work around them:
+
+- **A write is applied once.** Its idempotency key is made from its content: the very same entry sent again, by you or by a retry, is not added twice (`already_sent: True`). An entry with any word changed is a new entry.
+- **It retries only what is safe**: a network failure, or a busy answer (429, 502, 503, 504), on reads and on writes that carry a key; up to 5 tries with a growing wait. A 401 gets one new token.
+- **It never sends a credential to the log**: text holding a token, a bearer header or a signed address is refused before any call.
+- **A file is saved whole or not at all**: storage takes only the bytes of the hash that was signed, a file that changes during the save is refused, and a fetched file is checked against its hash and moved into place only when complete.
+- **It keeps to the log's folder and project**: it saves and fetches only inside the topic directory, never the manifest, and refuses a log of another project.
+- **It never overwrites your work**: a fetch onto a file with other content is refused unless you pass `overwrite=True`.
+
+For reference only, the calls it makes: EntityCore `GET`/`POST /api/entitycore/research-log` (the logs), `…/research-log/{id}/assets/{folder}/list` and `/download` (the files); logbook service `GET /api/logbook/v1/research/{id}` and `POST …/page` (the pages), `GET`/`POST /api/logbook/v1/page/{id}/content` (the blocks), `POST /api/logbook/v1/research/{id}/upload` then a presigned `PUT` (a file). Headers: `Authorization`, `virtual-lab-id`, `project-id`, `x-request-origin`, and `idempotency-key` on every logbook `POST`.
 
 ---
 
@@ -358,7 +173,7 @@ The sandbox is where code runs. This layout governs **all** OBI scientific work 
 /home/jovyan/<topic>/
 ```
 
-`<topic>` is the scientific subject of the conversation, in kebab-case — `alzheimer-ca1`, `nav1.6-fitting`, `v1-microcircuit`, `thalamic-mesh-skeletons`. It names *what is being studied*, not which workflow or API is being used: everything a conversation produces lands under one topic, even when the work spans several skills. One conversation, one topic directory, one research log.
+`<topic>` is the scientific subject of the conversation, in kebab-case — `alzheimer-ca1`, `nav1.6-fitting`, `v1-microcircuit`, `thalamic-mesh-skeletons`. It names *what is being studied*, not which workflow or API is being used: everything a conversation produces lands under one topic, even when the work spans several skills. One conversation, one topic directory, one research log. (`/home/jovyan/obi-tools/` is not a topic: it holds the client. Leave it alone.)
 
 ### Inside a topic directory
 
@@ -366,7 +181,7 @@ A fixed backbone, plus input directories named for what they actually hold:
 
 ```
 /home/jovyan/<topic>/
-├── manifest.json       ← written by open_folder; never touch it
+├── manifest.json       ← written by lb.open_log; never touch it
 ├── <inputs…>/          ← one dir per input kind, named for its contents
 ├── results/            ← raw outputs; one subdir per condition when comparing
 │   ├── <condition-a>/
@@ -379,40 +194,43 @@ A fixed backbone, plus input directories named for what they actually hold:
 
 ### Opening the topic directory
 
-Open it with `open_folder(log_id)`, right after the research log is found or created, **before any scientific work starts**. Never create the topic directory by hand.
+`lb.open_log(log_id)`, right after the research log is found or created, **before any scientific work starts**. Never create the topic directory by hand.
 
-- **The log already has a folder** (an earlier conversation, or the same home in another project) → it answers that folder. Use it.
-- **`LookupError`: the log has no folder yet** → call `open_folder(log_id, topic="<kebab-case>")`: it creates `/home/jovyan/<topic>/` with `plots/`, `results/` and `code/`, and writes its `manifest.json`.
-- **`FileExistsError`: that name belongs to another log** → choose a more specific topic name (`alzheimer-ca1-hcn-sweep` rather than a second `alzheimer-ca1`). A name that collides is usually a name that was too vague anyway.
-- **`FileExistsError`: that folder exists with no manifest** (work from before the research log) → ask the user whether it holds the work of this log. Only on a yes, call `adopt_folder(log_id, topic)`. Adopting uploads nothing.
-- **Never write, edit, move or delete `manifest.json`.** It ties the folder to its research log and its project, and `save_file` checks it before every save.
+- **`folder` is a path** (an earlier conversation, or the same home in another project) → use it.
+- **`folder` is `None`** (the log has no folder yet) → `lb.open_log(log_id, topic="<kebab-case>")`: it creates `/home/jovyan/<topic>/` with `plots/`, `results/` and `code/`, and writes its `manifest.json`.
+- **`FileExistsError: … belongs to another research log`** → choose a more specific topic name (`alzheimer-ca1-hcn-sweep` rather than a second `alzheimer-ca1`). A name that collides is usually a name that was too vague anyway.
+- **`FileExistsError: … exists with no manifest`** (work from before the research log) → ask the user whether it holds the work of this log. Only on a yes: `lb.open_folder(log_id, topic, adopt=True)`. Adopting uploads nothing.
+- **`RuntimeError: … manifest.json cannot be read`** → tell the user. Do not repair it.
+- **Never write, edit, move or delete `manifest.json`.** It ties the folder to its research log and its project, and every save checks it.
 
-**Use the returned folder as `topic_dir`, the root for every sandbox path for the rest of the conversation.** Build absolute paths from it — never scatter files in `/tmp`, `~`, or a bare `/home/jovyan/outputs`, which either do not survive or cannot be traced back to the work that produced them.
+**Use `folder` as `topic_dir`, the root for every sandbox path for the rest of the conversation.** Build absolute paths from it — never scatter files in `/tmp`, `~`, or a bare `/home/jovyan/outputs`, which either do not survive or cannot be traced back to the work that produced them.
 
 ### A research log in another project
 
 A research log belongs to one project, and its files may be written only from that project.
 
-- The user names a log that `list_logs` does not find in the current project → `list-virtual-labs-and-projects` shows the user's other projects; look there with `PROJECT` set to each one in turn, then set it back.
+- The user names a log that `lb.list_logs` does not find → `{obi}:list-virtual-labs-and-projects` shows the user's other projects. Look in one with `lb.PROJECT = ("<vlab_id>", "<project_id>")`, then `lb.list_logs(...)`; set `lb.PROJECT` back when it is not there.
 - The log is in another project → tell the user which project it is in and ask whether to work there. Ask **once per topic** in the conversation, not on every call.
-- On a yes, set `PROJECT = ("<vlab_id>", "<project_id>")` in the kernel and pass the same `vlab_id` and `project_id` on every sandbox tool call for this topic. Nothing is copied between projects; the home is the same, so `open_folder` finds the folder if the user worked on it before.
-- A `403` or a `404` on a log you know exists means the same thing: ask the user, then work in that log's project.
+- On a yes, keep `lb.PROJECT` on that project and pass the same `vlab_id` and `project_id` on every `{obi}` sandbox tool call for this topic. Nothing is copied between projects; the home is the same, so `lb.open_log` finds the folder if the user worked on it before.
+- A `PermissionError: This log is in project …`, or a `403` / `404` on a log you know exists, means the same thing: ask the user, then work in that log's project.
 
 ### Saving files
 
 - Save any file of the topic directory that a colleague needs: figures, results, inputs, and the scripts in `code/` that produced them.
 - **Save a file only after the run that writes it has finished.**
-- `save_file` answers the saved name, made from the file's content: `plots/rate.png` is saved as `plots/rate.3fa9c1d2e4b7.png`. Use that exact name in the entry: `![Firing rate under HCN block](plots/rate.3fa9c1d2e4b7.png)`, or `::file[fit.py]{path=code/fit.3fa9c1d2e4b7.py}` for a file that is not an image.
+- `lb.save_and_show(log_id, path, caption, section)` saves the file and adds the entry that shows it, in one call. The caption says what the file shows, in scientific terms.
+- The saved name is made from the file's content: `plots/rate.png` is saved as `plots/rate.3fa9c1d2e4b7.png`. When you write the entry yourself (`lb.save_file`, then `lb.write`), use that exact name: `![Firing rate under HCN block](plots/rate.3fa9c1d2e4b7.png)`, or `::file[fit.py]{path=code/fit.3fa9c1d2e4b7.py}` for a file that is not an image.
 - **A saved file is never replaced.** A changed file gets a new name by itself, so an earlier entry keeps showing the file it described. The same content saved again uploads nothing (`already_saved: True`).
 - `RuntimeError: … changed while it was being saved` means a run is still writing the file: wait until it has finished, then save it again.
 
 ### Using saved files again
 
-A saved file stays in the sandbox too: saving is a copy. `list_files(log_id)` lists the files the research log saved, a colleague's too.
+A saved file stays in the sandbox too: saving is a copy. `lb.open_log` and `lb.list_files` list the files the log saved and mark those missing from the folder (`in_folder: False`), for example a colleague's files or a cleaned folder.
 
-- Fetch only the files the task needs, with `fetch_file(log_id, name)` and the saved name. Without a `path`, the copy goes to its name in the folder (`plots/rate.3fa9c1d2e4b7.png` goes to `<topic_dir>/plots/rate.png`). A `path` must be inside `<topic_dir>`.
+- Fetch only the files the task needs, with `lb.fetch_file(log_id, name)` and the saved name. Without a `path`, the copy goes to its name in the folder (`plots/rate.3fa9c1d2e4b7.png` goes to `<topic_dir>/plots/rate.png`). A `path` must be inside `<topic_dir>`.
 - Fetch everything only when the user asks for it.
-- A file saved several times has one saved name per version; the newest has the latest `last_modified`. Fetch an older version by its full saved name, to another `path` if the newest is already there.
+- A file saved several times has one saved name per version; `newest` marks the latest. Fetch an older version by its full saved name, to another `path` if the newest is already there.
+- `FileExistsError: … holds other content` → the file in the folder differs from the saved one (a newer run, or local edits). Fetch to another `path`; pass `overwrite=True` only if the user agrees to lose the local one.
 
 ---
 
@@ -436,41 +254,44 @@ Add as you go. **Never reconstruct the logbook at the end of the session** — b
 
 ### The calls
 
-| Moment | Call |
-|---|---|
-| Session start | The token exchange of [[obi-sandbox-auth]], then the helper above. Then `list_logs()`: the research logs of the project. Is this topic already there? Match by meaning, not by spelling: a person may have typed the title in the web app. **Found** → resume that log and say so. **Not found** → `create_log(name, description)`, with the title as its name and the scientific question as its description |
-| Right after the log is found or created | `open_folder(log_id)`: the topic directory, see "Opening the topic directory" |
-| Then | `list_pages(log_id)`: its main page (the report) and the section pages already there, with their ids. Keep the ids for the whole session |
-| Every moment of the table above | One `add_entry(page_id, markdown)` on the page of that section of the Structure below, added at the end of that page. It needs no read first. The section has no page yet → `create_page(log_id, title)` with the section's name as its title, once, then write there |
-| A plot, result, input or script that matters, once the run that writes it has finished | `save_file(log_id, path)`, then one `add_entry` on the page of the section it belongs to (a figure under Results, an input under Inputs & Provenance, a script under Outputs) that shows it by the saved name and says what it shows |
-| Changing or removing earlier text | `read(page_id)` of that page first: each block has an `id`, a `rev` and its markdown. Then one `edit(page_id, ops)` with `replace` (the whole block with the words changed), `delete`, `insertAfter` or `insertBefore`, each naming a block by `id` and, for replace and delete, its `rev`. A `block-changed` error means someone edited that block since your read: read again and redo the edit on the new text, never over it |
-| Session end | The last entry, then the report on the main page (the page with `kind: "main"`): see "The main page" below. Then give the user the `url` of the log |
+Follow this list in order. A step is done only when its call answered without an error.
 
-- **Never make a section twice.** `create_page` answers the page already there when a page has that title (a person may have made it in the web app, or an earlier call may have made it before it failed).
-- **Print only what you need.** A page can be long: from `read`, print the ids, revs and the first words of the blocks you look for, not the whole page.
-- **At most 1 MB of markdown per call.** A longer text (a big table, a long raw output) goes in several `add_entry` calls, or better as a saved file with a short entry that points to it.
-- **A call still fails after the helper's retries** → `read` the page to see whether your entry is there, and send it again only if it is missing. Sending the very same entry again is safe (it is added once).
-- **`already_sent: True`** means this very same change was sent before: it is applied once, not twice. If its text is not on the page (`read`), someone removed it since: send it with a word changed if it must be there.
+1. **Set up** (above): load, install if needed, configure. Tell the user the project.
+2. **Find the log.** `lb.list_logs()`. Is this topic already there? Match by meaning, not by spelling: a person may have typed the title in the web app. **Found** → resume that log and say so. **Not found** → `lb.create_log(name, description)`, with the title as its name and the scientific question as its description.
+3. **Open it.** `lb.open_log(log_id)` (with `topic=` when `folder` is `None`). Keep `log_id` and `folder` for the whole session. Look at `pages`: the sections already written, by you earlier or by a colleague.
+4. **Write the objective first**, before any work. On a new log: the question in one or two sentences on the main page (`lb.write(log_id, "…")`), then the fuller version (the question, and why this workflow can answer it) with `section="Objective"`. On a resumed log both are there already: write nothing here.
+5. **At every moment of the table above**, one `lb.write(log_id, markdown, section="<section of the Structure below>")`. It needs no read first, and makes the section's page the first time.
+6. **A plot, result, input or script that matters**, once the run that writes it has finished: `lb.save_and_show(log_id, path, caption, section)` (a figure or a result file under `Results`, an input under `Inputs & Provenance`, a script under `Outputs`). That entry is the record of the file: do not also list it by hand.
+7. **Changing or removing earlier text**: the page id is `lb.page_of(log_id, "<section>")` (or the `page_id` a write answered). `lb.read(page_id, width=80)` to find the block, `lb.read(page_id, start=<its index>, limit=1)` for its whole text and `rev`, then one `lb.edit(page_id, ops)` with `replace` (the whole block with the words changed) or `delete`. A table is one block: to change one row, read that block whole and replace it. Never rewrite a page to change a line.
+8. **Session end**: the last entries, then the report on the main page (see "The main page"): `lb.write(log_id, "…")` adds it after the question, which stays. Then give the user the `url` of the log.
+
+Before you tell the user a step of the work is done, its entry is in the log. If a write failed and you could not repair it, say so to the user: never report as logged what is not.
+
+- **Print only what you need.** A page can be long: use `width` and `limit`, never print a whole page to find one block.
+- **One entry per moment, not one per sentence.** Several facts of the same moment go in one `lb.write` (one call, one change); a table is one entry.
+- **At most 1 MB of markdown per call.** A longer text (a big table, a long raw output) is a saved file with a short entry that points to it.
+- **`already_sent: True`** means this very same change was sent before: it is applied once, not twice. If its text is not on the page (`lb.read`), someone removed it since: send it with a word changed if it must be there.
 - **An old `logbook.md`** in the topic directory (work from before the research log): add its text as the first entry of the log, then replace the content of the file with one line that gives the `url` of the log. After that, write only to the log.
 
 ### Answers that need you
 
-A refused call raises `LogbookError`; its `.type` says what happened (the logbook service answers these types; EntityCore answers its own messages, with the same statuses). The ones to know:
+A call the service refused raises `lb.LogbookError`, with `.status`, `.type` and a message that says what to do. The client has already retried what was safe to retry: do not loop on an error yourself.
 
-| `.status` / `.type` | Do |
+| Error | Do |
 |---|---|
-| `409 block-changed` | Someone edited that block since your read. `read` again and redo the edit on the new text. |
-| `409 block-missing` | The block is gone. `read` again. |
-| `409 page-full` | The page is at its size limit. Put the rest in a section page, or as a saved file. |
-| `422 idempotency-key-reused` | The same key with another body: you changed an entry and reused its key. The helper makes keys from the content, so this means a hand-made key: let the helper make it. |
-| `413 too-large` | Split the text into several calls. |
+| `409 block-changed` | Someone edited that block since your read. `lb.read` again and redo the edit on the new text, never over it. |
+| `409 block-missing` | The block is gone. `lb.read` again. |
+| `409 page-full` | The page is at its size limit. Put the rest in another section, or in a saved file. |
+| `413 too-large` | Split the text into several calls, or save it as a file. |
 | `422 validation` | An argument is wrong (an id that is not a UUID, an empty title): the message names it. Fix it and call again. |
-| `401 unauthenticated` | The token is gone: mint a new one as [[obi-sandbox-auth]] says, and call again. |
+| `401` | The token is gone. Redo the token exchange of [[obi-sandbox-auth]], `lb.configure(...)` again, and repeat the call. Still 401 → `{obi}:kill-sandbox`, then set up again. |
 | `403 forbidden` | You may not write in this log (read access only, or another project). Tell the user, or see "A research log in another project". |
-| `404 not-found` | No such log or page in this project: `list_logs` / `list_pages` again, or see "A research log in another project". |
-| `503 unavailable`, `overloaded` after the retries | The service is busy. Wait a minute, `read` to see what was done, then call again once. If it fails again, tell the user. |
-| `LookupError`, `FileExistsError`, `PermissionError` from the folder functions | See "Opening the topic directory". |
-| `ValueError` from `save_file` or `fetch_file` | The path is outside the log's folder. Use a path inside `topic_dir`. |
+| `404 not-found` | No such log or page in this project: `lb.list_logs` / `lb.open_log` again, or see "A research log in another project". |
+| `0 No answer … Call again` | The network broke on a call that is safe to repeat. Call it again once. Fails again → tell the user. |
+| `0 No answer … It may have been applied` | Only `lb.create_log` can say this, and it already looked for the log. Check `lb.list_logs` before creating again. |
+| `503` / `429` after the retries | The service is busy. Wait a minute, `lb.read` to see what was done, then call again once. Fails again → tell the user, and keep the text to send it later. |
+| `ValueError` | Refused before any call: the message says why (a credential in the text, more than 50 operations, a path outside the topic directory, a bad topic name). Fix it; never work around it. |
+| `LookupError`, `FileExistsError`, `PermissionError`, `RuntimeError` | The topic directory or a file: see "Opening the topic directory", "Saving files", "Using saved files again". |
 
 ---
 
@@ -508,6 +329,8 @@ Why these: <rationale for the selection over alternatives>
 | Parameter | Baseline | Used | Units | Applies to | Reference |
 |---|---|---|---|---|---|
 
+<No source for a value: write `assumption` in Reference, and say why under Caveats.>
+
 ## Protocol
 <Stimulus, duration, recordings, conditions, replicates/seeds, what is held constant between conditions.>
 
@@ -526,8 +349,7 @@ Why these: <rationale for the selection over alternatives>
 <Limits on how far the result can be pushed.>
 
 ## Outputs
-- Saved files: <names returned by save_file>
-- Code: <names returned by save_file for the scripts in code/>
+<One `lb.save_and_show` entry per script and per file that fits no other section. Nothing else: no hand-made list.>
 
 ## Next Steps
 <What the result suggests doing next.>
@@ -543,11 +365,12 @@ The logbook is a deliverable, not a byproduct. At the end of the session, and an
 
 ## Guardrails
 
-- **One research log per topic.** Resuming earlier work means continuing that topic's log, found with `list_logs`, not starting a fresh one — say so explicitly when resuming.
+- **One research log per topic.** Resuming earlier work means continuing that topic's log, found with `lb.list_logs`, not starting a fresh one — say so explicitly when resuming.
 - **Write it during the session, not after.**
 - **Never log secrets.** No tokens, no consent URLs, no auth headers — see [[obi-sandbox-auth]].
 - **Record negative results.** A modification that changed nothing is a finding and belongs in the logbook.
 - **Units are mandatory** on every numeric value.
 - **Never invent a citation.** If a parameter has no source, record it explicitly as an assumption under Caveats.
 - **Save what a colleague needs.** A figure, result or script that stays only in the sandbox is invisible to everyone but the user.
+- **Never call the endpoints by hand, and never change the client.** If it refuses something, the refusal is the answer.
 - **Never touch `manifest.json`**, and never write to a research log of another project without the user's yes.

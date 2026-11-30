@@ -127,7 +127,7 @@ curl -sS -T /mnt/user-data/uploads/sample-image.jpg "<upload_url>"
 
 ## The logbook is not bridged
 
-Scientific sessions keep their logbook in the project's research log, written from the OBI sandbox with the helper of [[obi-logbook]], not in a file on the sandbox. There is nothing to bridge: give the user the `url` of the research log, in the same message as the bridged plots.
+Scientific sessions keep their logbook in the project's research log, written from the OBI sandbox with the client of [[obi-logbook]], not in a file on the sandbox. There is nothing to bridge: give the user the `url` of the research log, in the same message as the bridged plots.
 
 ## Link the file, not just bridge it
 
