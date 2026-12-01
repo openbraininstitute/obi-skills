@@ -51,7 +51,7 @@ import time
 
 import requests
 
-VERSION = "3"
+VERSION = "4"
 
 ENV = os.environ.get("OBI_ENVIRONMENT", "staging")
 _ENTITYCORE = {
@@ -66,7 +66,7 @@ LOCAL = not HOST.startswith("https://")
 WEB = "http://localhost:5173" if LOCAL else _WEB.get(ENV, _WEB["production"])
 HOME = pathlib.Path("/home/jovyan")
 
-PROJECT = (os.environ.get("OBI_VLAB_ID"), os.environ.get("OBI_PROJECT_ID"))
+WORKSPACE = (os.environ.get("OBI_VLAB_ID"), os.environ.get("OBI_PROJECT_ID"))
 
 MAX_OPS = 50
 MAX_MARKDOWN_BYTES = 1_048_576
@@ -189,13 +189,13 @@ def check():
         number of logs the project has.
 
     Raises:
-        RuntimeError: The sandbox has no project. Set `lb.PROJECT = (vlab_id, project_id)`.
+        RuntimeError: The sandbox has no workspace. Set `lb.WORKSPACE = (vlab_id, project_id)`.
         LogbookError: The token is refused, or EntityCore does not answer.
     """
-    if not all(PROJECT):
-        raise RuntimeError("No project: OBI_VLAB_ID / OBI_PROJECT_ID are not set. Set lb.PROJECT = (vlab_id, project_id).")
+    if not all(WORKSPACE):
+        raise RuntimeError("No workspace: OBI_VLAB_ID / OBI_PROJECT_ID are not set. Set lb.WORKSPACE = (vlab_id, project_id).")
     total = call("GET", f"{ENTITYCORE}/research-log", params={"page_size": 1}).json()["pagination"]["total_items"]
-    return {"version": VERSION, "environment": ENV, "host": HOST, "vlab_id": PROJECT[0], "project_id": PROJECT[1],
+    return {"version": VERSION, "environment": ENV, "host": HOST, "vlab_id": WORKSPACE[0], "project_id": WORKSPACE[1],
             "user": os.environ.get("OBI_USERNAME"), "client": _origin["client"],
             "token": "persistent" if _token_id else "sandbox", "logs_in_project": total}
 
@@ -256,7 +256,7 @@ def call(method, url, *, key=None, **kw):
             have been applied.
         LogbookError: The service refused the call.
     """
-    headers = {"virtual-lab-id": PROJECT[0], "project-id": PROJECT[1], "x-request-origin": json.dumps(_origin)}
+    headers = {"virtual-lab-id": WORKSPACE[0], "project-id": WORKSPACE[1], "x-request-origin": json.dumps(_origin)}
     if key:
         headers["idempotency-key"] = key
     safe = method == "GET" or key is not None
@@ -326,7 +326,7 @@ def url_of(log_id, project_id=None):
         log_id: The id of the log.
         project_id: The project of the log. Default is the project you work in.
     """
-    return f"{WEB}/app/virtual-lab/{PROJECT[0]}/{project_id or PROJECT[1]}/logbook/{log_id}"
+    return f"{WEB}/app/virtual-lab/{WORKSPACE[0]}/{project_id or WORKSPACE[1]}/logbook/{log_id}"
 
 
 def _summary(log):
@@ -618,7 +618,7 @@ def open_folder(log_id, topic=None, adopt=False):
     for sub in ("plots", "results", "code"):
         (folder / sub).mkdir(parents=True, exist_ok=True)
     _write_whole(folder / "manifest.json", json.dumps(
-        {"version": 1, "research_log_id": log_id, "virtual_lab_id": PROJECT[0], "project_id": PROJECT[1]}).encode())
+        {"version": 1, "research_log_id": log_id, "virtual_lab_id": WORKSPACE[0], "project_id": WORKSPACE[1]}).encode())
     return folder
 
 
@@ -705,9 +705,9 @@ def save_file(log_id, path):
     rel = path.relative_to(folder)
     if rel.name == "manifest.json" or rel.name.endswith(".part"):
         raise ValueError(f"{rel.name} is never saved.")
-    if _manifest(folder)["project_id"] != PROJECT[1]:
+    if _manifest(folder)["project_id"] != WORKSPACE[1]:
         raise PermissionError(f"This log is in project {_manifest(folder)['project_id']}, not the one you work in. "
-                              "Ask the user, then set lb.PROJECT to that project.")
+                              "Ask the user, then set lb.WORKSPACE to that workspace.")
     if not path.is_file():
         raise FileNotFoundError(f"{path} is not a file.")
     before = path.stat()

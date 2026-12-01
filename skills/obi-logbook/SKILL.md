@@ -97,7 +97,7 @@ lb = importlib.reload(lb)
 print(lb.VERSION)
 ```
 
-It prints `3` → go to step 3. `ModuleNotFoundError`, or another version → step 2. The reload reads the file again, so a kernel that kept an older copy in memory does not hide a missing or old file.
+It prints `4` → go to step 3. `ModuleNotFoundError`, or another version → step 2. The reload reads the file again, so a kernel that kept an older copy in memory does not hide a missing or old file.
 
 **2. Install the client** (only when step 1 failed; the home is kept, so this is once per user, not per session). Use the first way that works, and go to the next one at once when a way fails:
 
@@ -116,7 +116,7 @@ It prints `3` → go to step 3. `ModuleNotFoundError`, or another version → st
   A different SHA-256 means the published client is another version than your skill: never use it, go to 2b. Never skip the check: this code runs as the user.
 - **2b. Upload it from your side.** `{obi}:execute-shell(command="mkdir -p /home/jovyan/obi-tools")`, then `{obi}:get-sandbox-upload-url(path="/home/jovyan/obi-tools/obi_logbook.py")`, then from your shell: `curl -X PUT --data-binary @<this skill's folder>/scripts/obi_logbook.py "<upload_url>"`. The bytes do not pass through you. A refused connection (your shell may not reach that address) → 2c.
 - **2c. Write it yourself.** Read `scripts/obi_logbook.py` and write it with `{obi}:execute-python` in parts of about 300 lines, exactly as they are: the first part with `pathlib.Path("/home/jovyan/obi-tools/obi_logbook.py").write_text(part)`, the next ones appended (`open(path, "a").write(part)`). Use a raw string for each part so backslashes stay as they are.
-- **Prove the copy**, whatever the way: `{obi}:execute-shell(command="python /home/jovyan/obi-tools/obi_logbook.py")` must print `obi_logbook 3 self-check ok`. Anything else → the copy is damaged: install again. Then redo step 1.
+- **Prove the copy**, whatever the way: `{obi}:execute-shell(command="python /home/jovyan/obi-tools/obi_logbook.py")` must print `obi_logbook 4 self-check ok`. Anything else → the copy is damaged: install again. Then redo step 1.
 - **No way worked** → tell the user before any scientific work, with what failed. Never write the log another way (no hand-made HTTP calls, no other tool), and never do the work first to log it later.
 
 **3. Configure it:**
@@ -226,9 +226,9 @@ A fixed backbone, plus input directories named for what they actually hold:
 
 A research log belongs to one project, and its files may be written only from that project.
 
-- The user names a log that `lb.list_logs` does not find → `{obi}:list-virtual-labs-and-projects` shows the user's other projects. Look in one with `lb.PROJECT = ("<vlab_id>", "<project_id>")`, then `lb.list_logs(...)`; set `lb.PROJECT` back when it is not there.
+- The user names a log that `lb.list_logs` does not find → `{obi}:list-virtual-labs-and-projects` shows the user's other projects. Look in one with `lb.WORKSPACE = ("<vlab_id>", "<project_id>")`, then `lb.list_logs(...)`; set `lb.WORKSPACE` back when it is not there.
 - The log is in another project → tell the user which project it is in and ask whether to work there. Ask **once per topic** in the conversation, not on every call.
-- On a yes, keep `lb.PROJECT` on that project and pass the same `vlab_id` and `project_id` on every `{obi}` sandbox tool call for this topic. Nothing is copied between projects; the home is the same, so `lb.open_log` finds the folder if the user worked on it before.
+- On a yes, keep `lb.WORKSPACE` on that workspace and pass the same `vlab_id` and `project_id` on every `{obi}` sandbox tool call for this topic. Nothing is copied between projects; the home is the same, so `lb.open_log` finds the folder if the user worked on it before.
 - A `PermissionError: This log is in project …`, or a `403` / `404` on a log you know exists, means the same thing: ask the user, then work in that log's project.
 
 ### Saving files
