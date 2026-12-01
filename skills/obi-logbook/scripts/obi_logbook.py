@@ -29,15 +29,16 @@ What every call guarantees
     A call is repeated only when repeating cannot apply it twice. That means reads, and writes
     that carry an idempotency key, after a network failure or a 429, 502, 503 or 504.
     A 401 gets one new access token, then one more try.
-    Text that holds a credential is refused before any call.
+    Text that holds a credential or session plumbing is refused before any call.
+    A path is read from the topic folder, never from the kernel's working directory.
     A file is saved or fetched whole or not at all, and only inside the folder of its log.
 
 Errors
     LogbookError   The service refused the call. It has status, type and detail.
     NoAnswer       No usable answer came. A LogbookError with status 0.
     ManifestError  The manifest.json of a topic folder cannot be read. A RuntimeError.
-    ValueError, LookupError, FileExistsError, FileNotFoundError and PermissionError are raised
-    before any call, with a message that says what to do.
+    ValueError, TypeError, LookupError, FileExistsError, FileNotFoundError and PermissionError
+    are raised before any call, with a message that says what to do.
 
 Run `python obi_logbook.py` for the offline self-check.
 """
@@ -51,7 +52,7 @@ import time
 
 import requests
 
-VERSION = "4"
+VERSION = "5"
 
 ENV = os.environ.get("OBI_ENVIRONMENT", "staging")
 _ENTITYCORE = {
@@ -85,7 +86,8 @@ PLUMBING = re.compile(
     r"|\b(?:kernel|sandbox|server|pod)s?\b[^.\n]{0,30}\b(?:restart|crash|timed? ?out)"
     r"|\b(?:logbook|MCP|REST|HTTP)\s+(?:API|server|service|tools?)\b"
     r"|\baccess token|\bbearer\b|\bmcp__|\bexecute-(?:python|shell)\b|\bget-sandbox-",
-    re.I)
+    re.IGNORECASE)
+NETWORK = (requests.ConnectionError, requests.Timeout, requests.exceptions.ChunkedEncodingError)
 
 _origin = {"client": "agent", "surface": "mcp"}
 _token_id = None
@@ -146,7 +148,7 @@ def configure(client, token_id=None, client_version=None, model=None):
         The answer of `check`.
 
     Raises:
-        RuntimeError: The sandbox has no project.
+        RuntimeError: The sandbox has no workspace, or no OBI_ACCESS_TOKEN.
         LogbookError: The sandbox token has expired (kill-sandbox, then set up again), the token
             is refused, or EntityCore does not answer.
     """
@@ -168,8 +170,8 @@ def _exchange():
     """
     try:
         r = _http.post(f"{HOST}/api/auth-manager/v1/token-exchange", timeout=30,
-                       headers={"Authorization": "Bearer " + os.environ["OBI_ACCESS_TOKEN"]})
-    except (requests.ConnectionError, requests.Timeout):
+                       headers={"Authorization": "Bearer " + _sandbox_token()})
+    except NETWORK:
         return None
     if r.status_code == 404:
         return None
@@ -181,7 +183,7 @@ def _exchange():
 
 
 def check():
-    """Proves that the project, the token and the network work, with one small read.
+    """Proves that the workspace, the token and the network work, with one small read.
 
     Returns:
         A dict with version, environment, host, vlab_id, project_id, user, client, token
@@ -207,18 +209,31 @@ def token():
     Without a token id it returns OBI_ACCESS_TOKEN.
 
     Raises:
+        RuntimeError: OBI_ACCESS_TOKEN is not set: this is not the OBI sandbox.
+        NoAnswer: auth-manager did not answer. Nothing was sent, so calling again is safe.
         LogbookError: auth-manager refuses the token id.
     """
     if _token_id is None:
-        return os.environ["OBI_ACCESS_TOKEN"]
+        return _sandbox_token()
     if time.time() >= _token["until"]:
-        r = _http.post(f"{HOST}/api/auth-manager/v1/access-token", headers={"id": _token_id}, timeout=30)
+        try:
+            r = _http.post(f"{HOST}/api/auth-manager/v1/access-token", headers={"id": _token_id}, timeout=30)
+        except NETWORK as error:
+            raise NoAnswer(f"No access token: auth-manager did not answer ({type(error).__name__}). Call again.") from None
         if r.status_code >= 400:
             raise LogbookError(r.status_code, "No access token: the token id is not valid any more. Run "
                                "lb.configure(client=...) again without token_id.")
         data = r.json()["data"]
         _token.update(value=data["access_token"], until=time.time() + data.get("expires_in", 300) - 60)
     return _token["value"]
+
+
+def _sandbox_token():
+    """Returns OBI_ACCESS_TOKEN, the token the OBI sandbox starts with."""
+    value = os.environ.get("OBI_ACCESS_TOKEN")
+    if not value:
+        raise RuntimeError("OBI_ACCESS_TOKEN is not set: run this client in the OBI sandbox ({obi}:execute-python).")
+    return value
 
 
 def key_of(*parts):
@@ -254,7 +269,8 @@ def call(method, url, *, key=None, **kw):
     Raises:
         NoAnswer: The network failed on every try. A write without `key` is tried once, and may
             have been applied.
-        LogbookError: The service refused the call.
+        LogbookError: The service refused the call, or a web page answered in its place (the
+            service is not on this platform).
     """
     headers = {"virtual-lab-id": WORKSPACE[0], "project-id": WORKSPACE[1], "x-request-origin": json.dumps(_origin)}
     if key:
@@ -267,7 +283,7 @@ def call(method, url, *, key=None, **kw):
         headers["authorization"] = "Bearer " + token()
         try:
             r = _http.request(method, url, headers=headers, timeout=(10, 60), **kw)
-        except (requests.ConnectionError, requests.Timeout) as error:
+        except NETWORK as error:
             if safe and not last:
                 time.sleep(min(2**attempt, 8))
                 attempt += 1
@@ -278,6 +294,10 @@ def call(method, url, *, key=None, **kw):
             renewed = True
             _token.update(value=None, until=0.0)
             continue
+        if 200 <= r.status_code < 300 and "text/html" in r.headers.get("content-type", ""):
+            # A platform without the service sends its sign-in page, which redirects reach as 200.
+            raise LogbookError(r.status_code, f"{url.split('?')[0]} answered a web page, not the service: the "
+                               f"research log is not available on {HOST}. Tell the user; never write it another way.")
         problem = _problem(r)
         busy = r.status_code in RETRY_STATUS or (isinstance(problem, dict) and problem.get("type") in RETRY_TYPES)
         if busy and safe and not last:
@@ -341,7 +361,7 @@ def list_logs(search=None, page_size=20):
 
     Args:
         search: Words of the name, in order. "hcn block" finds "HCN channel block in CA1".
-        page_size: How many logs at most, 1 to 50.
+        page_size: How many logs at most, 1 to 50. A value out of that range is brought into it.
 
     Returns:
         A list of dicts with id, name, description, updated_at, project_id and url.
@@ -349,7 +369,7 @@ def list_logs(search=None, page_size=20):
     Raises:
         LogbookError: EntityCore refused the call.
     """
-    params = {"page_size": page_size, "order_by": "-update_date"}
+    params = {"page_size": max(1, min(int(page_size), 50)), "order_by": "-update_date"}
     if search:
         words = [re.sub(r"([\\%_])", r"\\\1", word) for word in search.split()]
         params["name__ilike"] = "%" + "%".join(words) + "%"
@@ -430,8 +450,8 @@ def page_of(log_id, section=None):
 
     Args:
         log_id: The id of the log.
-        section: The title of a section page, for example "Results". None means the main page.
-            Never pass "Main".
+        section: The title of a section page, for example "Results". None, or "Main" in any
+            case, means the main page.
 
     Returns:
         The page id.
@@ -440,8 +460,13 @@ def page_of(log_id, section=None):
         ValueError: The title is empty or longer than 300 characters.
         LogbookError: The service refused the call. 403 means you may only read this log.
     """
-    page = _find_page(log_id, section) or (list_pages(log_id) and _find_page(log_id, section))
-    if page:
+    if section is not None and section.strip().lower() == "main":
+        section = None
+    page = _find_page(log_id, section)
+    if page is None:
+        list_pages(log_id)
+        page = _find_page(log_id, section)
+    if page is not None:
         return page["id"]
     if section is None:
         raise LogbookError(403, "This log has no main page and you may only read it: tell the user.")
@@ -500,8 +525,9 @@ def edit(page_id, ops):
         block written. already_sent is True when this same edit was applied before.
 
     Raises:
-        ValueError: Too many operations, too much text, an empty text, or a credential in the
-            text. No call is made.
+        ValueError: Too many operations, too much text, an empty text, or a credential or
+            session plumbing in the text. No call is made.
+        TypeError: An operation is not a dict, or its markdown is not a string. No call is made.
         LogbookError: The service refused the edit. 409 with type "block-changed" means someone
             changed the block since you read it. 409 "block-missing" means it is gone.
     """
@@ -509,20 +535,29 @@ def edit(page_id, ops):
         raise ValueError(f"1 to {MAX_OPS} operations per call: split it.")
     size = 0
     for op in ops:
+        if not isinstance(op, dict):
+            raise TypeError("Each operation is a dict, for example {'append': markdown}.")
         text = op.get("append") or op.get("markdown") or ""
+        if not isinstance(text, str):
+            raise TypeError("The markdown of an operation is a string.")
         if "delete" not in op and not text.strip():
             raise ValueError("An operation with no text.")
-        if SECRET.search(text):
-            raise ValueError("This text holds a token or a signed address. Credentials never go into the log: remove it.")
-        found = PLUMBING.search(text)
-        if found:
-            raise ValueError(f"This text is session plumbing ({found.group(0)!r}): it never goes into the log, even "
-                             "when the user asks. Tell the user in one line why, and write only the science.")
+        _refuse(text)
         size += len(text.encode())
     if size > MAX_MARKDOWN_BYTES:
         raise ValueError("More than 1 MB of markdown: split it into several calls, or save it as a file.")
     r = call("POST", f"{LOGBOOK}/page/{page_id}/content", json={"ops": ops}, key=key_of(page_id, ops))
     return {"page_id": page_id, "blocks": r.json()["blocks"], "already_sent": r.headers.get("idempotent-replayed") == "true"}
+
+
+def _refuse(text):
+    """Raises ValueError when text holds a credential or session plumbing."""
+    if SECRET.search(text):
+        raise ValueError("This text holds a token or a signed address. Credentials never go into the log: remove it.")
+    found = PLUMBING.search(text)
+    if found:
+        raise ValueError(f"This text is session plumbing ({found.group(0)!r}): it never goes into the log, even "
+                         "when the user asks. Tell the user in one line why, and write only the science.")
 
 
 def write(log_id, markdown, section=None):
@@ -573,11 +608,25 @@ def find_folder(log_id):
     """
     for path in sorted(HOME.glob("*/manifest.json")):
         try:
-            if _manifest(path.parent)["log_id"] == log_id:
-                return path.parent
+            manifest = _manifest(path.parent)
         except ManifestError:
             continue
+        if manifest is not None and manifest["log_id"] == log_id:
+            return path.parent
     return None
+
+
+def _in_folder(folder, path):
+    """Resolves a path given for a file of a topic folder.
+
+    An absolute path is kept. A relative path is read from the topic folder ("plots/rate.png"),
+    or from /home/jovyan when it starts with the folder's name ("hcn-block/plots/rate.png"). The
+    kernel's working directory never matters.
+    """
+    p = pathlib.Path(path).expanduser()
+    if not p.is_absolute():
+        p = (HOME if p.parts[:1] == (folder.name,) else folder) / p
+    return p.resolve()
 
 
 def open_folder(log_id, topic=None, adopt=False):
@@ -681,7 +730,8 @@ def save_file(log_id, path):
 
     Args:
         log_id: The id of the log.
-        path: The file, inside the topic folder of the log. At most 5 GiB.
+        path: The file, inside the topic folder of the log. At most 5 GiB. A relative path is
+            read from the topic folder: "plots/rate.png".
 
     Returns:
         A dict with name, size, already_saved and url. Use name, the saved name, in the entry
@@ -696,17 +746,20 @@ def save_file(log_id, path):
         NoAnswer: Storage did not answer. Saving again is safe.
         LogbookError: The service or storage refused the file.
     """
-    path = pathlib.Path(path).resolve()
-    folder = find_folder(log_id)
-    if folder is None:
+    found = find_folder(log_id)
+    if found is None:
         raise LookupError("This log has no folder yet: open_folder(log_id, topic=...) first.")
+    folder = found.resolve()
+    path = _in_folder(folder, path)
     if folder not in path.parents:
         raise ValueError(f"Only a file inside {folder} is saved to this log.")
     rel = path.relative_to(folder)
     if rel.name == "manifest.json" or rel.name.endswith(".part"):
         raise ValueError(f"{rel.name} is never saved.")
-    if _manifest(folder)["project_id"] != WORKSPACE[1]:
-        raise PermissionError(f"This log is in project {_manifest(folder)['project_id']}, not the one you work in. "
+    manifest = _manifest(folder)
+    if manifest is None or manifest["project_id"] != WORKSPACE[1]:
+        owner = manifest["project_id"] if manifest else "unknown"
+        raise PermissionError(f"This log is in project {owner}, not the one you work in. "
                               "Ask the user, then set lb.WORKSPACE to that workspace.")
     if not path.is_file():
         raise FileNotFoundError(f"{path} is not a file.")
@@ -727,7 +780,7 @@ def save_file(log_id, path):
         try:
             with path.open("rb") as f:
                 put = requests.put(_storage(upload["url"]), data=f, headers=upload["headers"], timeout=(10, 3600))
-        except (requests.ConnectionError, requests.Timeout):
+        except NETWORK:
             if last:
                 raise NoAnswer(f"Storage did not answer. Save {rel} again: it is safe.") from None
             time.sleep(2**attempt)
@@ -746,11 +799,12 @@ def save_and_show(log_id, path, caption, section="Results"):
     """Saves a file and adds the entry that shows it.
 
     An image becomes a figure with the caption. Any other file becomes a file block, followed
-    by the caption.
+    by the caption. The caption is checked before the upload, so a refused caption saves
+    nothing. A name with spaces or brackets is written in the form the service reads back.
 
     Args:
         log_id: The id of the log.
-        path: The file, inside the topic folder of the log.
+        path: The file, inside the topic folder of the log, as in `save_file`.
         caption: What the file shows, in scientific terms.
         section: The section page that gets the entry.
 
@@ -758,18 +812,40 @@ def save_and_show(log_id, path, caption, section="Results"):
         The answer of `save_file`, plus entry, the answer of `write`.
 
     Raises:
-        ValueError: The caption is empty.
+        ValueError: The caption is empty, or holds a credential or session plumbing.
         Everything `save_file` and `write` raise.
     """
-    if not caption.strip():
+    caption = caption.strip()
+    if not caption:
         raise ValueError("Say in the caption what the file shows.")
+    _refuse(caption)
     saved = save_file(log_id, path)
-    label = pathlib.Path(path).name
-    if pathlib.Path(path).suffix.lower() in IMAGES:
-        markdown = f"![{caption.strip()}]({saved['name']})"
+    name = saved["name"]
+    if pathlib.Path(name).suffix.lower() in IMAGES:
+        markdown = f"![{_label(caption)}]({_src(name)})"
     else:
-        markdown = f"::file[{label}]{{path={saved['name']}}}\n\n{caption.strip()}"
+        label = pathlib.Path(_split_saved(name)[0]).name
+        markdown = f"::file[{_label(label)}]{{path={_value(name)}}}\n\n{caption}"
     return {**saved, "entry": write(log_id, markdown, section)}
+
+
+def _label(text):
+    """Returns text as the [label] of a figure or a file block: one line, with \\ and ] escaped."""
+    return re.sub(r"[\\\]]", r"\\\g<0>", " ".join(text.split()))
+
+
+def _src(name):
+    """Returns a saved name as the address of a figure, in <...> when it has a space or a bracket."""
+    if not re.search(r"[\s<>()\\]", name):
+        return name
+    return "<" + re.sub(r"[\\<>]", r"\\\g<0>", name) + ">"
+
+
+def _value(text):
+    """Returns text as a directive value, quoted when it has a space, ", } or \\."""
+    if not re.search(r'[\s"}\\]', text):
+        return text
+    return '"' + re.sub(r'[\\"]', r"\\\g<0>", text) + '"'
 
 
 def _files_folder(log_id):
@@ -818,8 +894,9 @@ def fetch_file(log_id, name, path=None, overwrite=False):
     Args:
         log_id: The id of the log.
         name: The saved name, from `list_files`.
-        path: Where the copy goes, inside the topic folder. Default is the name without its
-            hash, so plots/rate.3fa9c1d2e4b7.png goes to plots/rate.png.
+        path: Where the copy goes, inside the topic folder; a relative path is read from it.
+            Default is the name without its hash, so plots/rate.3fa9c1d2e4b7.png goes to
+            plots/rate.png.
         overwrite: Replace a file at the target that holds other content. Pass True only when
             the user agrees to lose that file.
 
@@ -834,11 +911,12 @@ def fetch_file(log_id, name, path=None, overwrite=False):
         NoAnswer: The download broke off or arrived damaged. Fetching again is safe.
         LogbookError: EntityCore or storage refused the download.
     """
-    folder = find_folder(log_id)
-    if folder is None:
+    topic_folder = find_folder(log_id)
+    if topic_folder is None:
         raise LookupError("This log has no folder yet: open_folder(log_id, topic=...) first.")
+    folder = topic_folder.resolve()
     local, wanted = _split_saved(name)
-    target = pathlib.Path(path).resolve() if path else folder / local
+    target = _in_folder(folder, path or local)
     if folder not in target.parents or target.name == "manifest.json":
         raise ValueError(f"A copy goes only inside {folder}.")
     if target.is_file():
@@ -857,11 +935,14 @@ def fetch_file(log_id, name, path=None, overwrite=False):
         if error.status == 404:
             raise missing from None
         raise
+    location = found.headers.get("location")
+    if not location:
+        raise LogbookError(found.status_code, f"EntityCore gave no storage address for {name}.")
     target.parent.mkdir(parents=True, exist_ok=True)
     part = target.with_name(target.name + ".part")
     digest = hashlib.sha256()
     try:
-        with requests.get(_storage(found.headers["location"]), stream=True, timeout=(10, 600)) as r:
+        with requests.get(_storage(location), stream=True, timeout=(10, 600)) as r:
             if r.status_code == 404:  # EntityCore redirects without looking: storage is the one that knows
                 raise missing
             if r.status_code >= 400:
@@ -873,7 +954,7 @@ def fetch_file(log_id, name, path=None, overwrite=False):
         if wanted and not digest.hexdigest().startswith(wanted):
             raise NoAnswer(f"{name} arrived damaged. Fetch it again.")
         os.replace(part, target)
-    except (requests.ConnectionError, requests.Timeout):
+    except NETWORK:
         raise NoAnswer(f"The download of {name} broke off. Fetch it again.") from None
     finally:
         part.unlink(missing_ok=True)
@@ -882,8 +963,18 @@ def fetch_file(log_id, name, path=None, overwrite=False):
 
 def _selfcheck():
     """Checks, with no network, the parts that are easy to break: names, guards and retries."""
-    global _token_id
+    global _http, _token_id
     assert key_of("a", [1]) == key_of("a", [1]) != key_of("a", [2])
+    assert _label("Rate [Hz]\nper cell") == "Rate [Hz\\] per cell"
+    assert _src("plots/rate.3fa9c1d2e4b7.png") == "plots/rate.3fa9c1d2e4b7.png"
+    assert _src("plots/my rate (a).png") == "<plots/my rate (a).png>"
+    assert _value("code/fit.py") == "code/fit.py" and _value('My "data".csv') == '"My \\"data\\".csv"'
+    topic = HOME / "hcn-block"
+    assert _in_folder(topic, "plots/a.png") == _in_folder(topic, "hcn-block/plots/a.png") == (topic / "plots/a.png").resolve()
+    assert _in_folder(topic, "/tmp/a.png") == pathlib.Path("/tmp/a.png").resolve()
+    _pages_by_log["log"] = [{"id": "main-page", "kind": "main", "title": "Main", "position": 0}]
+    assert page_of("log") == page_of("log", " main ") == "main-page"
+    del _pages_by_log["log"]
     assert _split_saved("plots/rate.3fa9c1d2e4b7.png") == ("plots/rate.png", "3fa9c1d2e4b7")
     assert _split_saved("notes.3fa9c1d2e4b7") == ("notes", "3fa9c1d2e4b7")
     assert _split_saved("a.tar.3fa9c1d2e4b7.gz") == ("a.tar.gz", "3fa9c1d2e4b7")
@@ -904,48 +995,52 @@ def _selfcheck():
         raise AssertionError(f"edit accepted {str(bad)[:40]}")
 
     class Answer:
-        def __init__(self, status):
-            self.status_code, self.headers, self.text = status, {"retry-after": "0"}, ""
+        def __init__(self, status, content_type="application/json"):
+            self.status_code, self.text = status, ""
+            self.headers = {"retry-after": "0", "content-type": content_type}
 
         def json(self):
             return {"data": {"access_token": "t", "expires_in": 3600}, "type": "x"}
 
-    def answers(*statuses):
-        """Fakes the network: each call gets the next status, or raises it when it is an error."""
-        queue = list(statuses)
-        sent = []
+    class Network:
+        """Fakes the network: each call gets the next answer, or raises it when it is an error."""
 
-        def request(*args, **kw):
-            sent.append(args)
-            status = queue.pop(0)
-            if isinstance(status, Exception):
-                raise status
-            return Answer(status)
+        def __init__(self, *answers):
+            self.queue, self.sent = list(answers), []
 
-        _http.request = request
-        return sent
+        def request(self, *args, **kw):
+            self.sent.append(args)
+            answer = self.queue.pop(0)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer if isinstance(answer, Answer) else Answer(answer)
 
-    real = _http.request, _http.post, time.sleep, _token_id
-    _http.post, time.sleep, _token_id = (lambda *a, **k: Answer(200)), (lambda s: None), "id"
+        def post(self, *args, **kw):
+            return Answer(200)
+
+    def refused(*answers, method="GET", error=LogbookError):
+        """Returns the calls sent when `call` raised `error`, as it must."""
+        global _http
+        _http = Network(*answers)
+        try:
+            call(method, "u")
+        except error:
+            return len(_http.sent)
+        raise AssertionError(f"no {error.__name__} for {answers}")
+
+    real = _http, time.sleep, _token_id
+    time.sleep, _token_id = (lambda s: None), "id"
     try:
-        sent = answers(*[503] * (TRIES - 1), 401, 200)
-        assert call("GET", "u").status_code == 200 and len(sent) == TRIES + 1
-        sent = answers(*[503] * TRIES)
-        try:
-            call("GET", "u")
-            raise AssertionError("a busy service gave no error")
-        except LogbookError as error:
-            assert error.status == 503 and len(sent) == TRIES
-        sent = answers(requests.ConnectionError())
-        try:
-            call("POST", "u")
-            raise AssertionError("a lost write gave no error")
-        except NoAnswer:
-            assert len(sent) == 1
-        sent = answers(requests.ConnectionError(), 200)
-        assert call("POST", "u", key="k" * 8).status_code == 200 and len(sent) == 2
+        _http = Network(*[503] * (TRIES - 1), 401, 200)
+        assert call("GET", "u").status_code == 200 and len(_http.sent) == TRIES + 1
+        assert refused(*[503] * TRIES) == TRIES
+        assert refused(requests.ConnectionError(), method="POST", error=NoAnswer) == 1
+        assert refused(requests.exceptions.ChunkedEncodingError(), method="POST", error=NoAnswer) == 1
+        assert refused(Answer(200, "text/html; charset=utf-8")) == 1
+        _http = Network(requests.ConnectionError(), 200)
+        assert call("POST", "u", key="k" * 8).status_code == 200 and len(_http.sent) == 2
     finally:
-        _http.request, _http.post, time.sleep, _token_id = real
+        _http, time.sleep, _token_id = real
         _token.update(value=None, until=0.0)
     print("obi_logbook", VERSION, "self-check ok")
 

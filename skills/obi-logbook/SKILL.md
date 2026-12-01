@@ -97,7 +97,7 @@ lb = importlib.reload(lb)
 print(lb.VERSION)
 ```
 
-It prints `4` → go to step 3. `ModuleNotFoundError`, or another version → step 2. The reload reads the file again, so a kernel that kept an older copy in memory does not hide a missing or old file.
+It prints `5` → go to step 3. `ModuleNotFoundError`, or another version → step 2. The reload reads the file again, so a kernel that kept an older copy in memory does not hide a missing or old file.
 
 **2. Install the client** (only when step 1 failed; the home is kept, so this is once per user, not per session). Use the first way that works, and go to the next one at once when a way fails:
 
@@ -116,7 +116,7 @@ It prints `4` → go to step 3. `ModuleNotFoundError`, or another version → st
   A different SHA-256 means the published client is another version than your skill: never use it, go to 2b. Never skip the check: this code runs as the user.
 - **2b. Upload it from your side.** `{obi}:execute-shell(command="mkdir -p /home/jovyan/obi-tools")`, then `{obi}:get-sandbox-upload-url(path="/home/jovyan/obi-tools/obi_logbook.py")`, then from your shell: `curl -X PUT --data-binary @<this skill's folder>/scripts/obi_logbook.py "<upload_url>"`. The bytes do not pass through you. A refused connection (your shell may not reach that address) → 2c.
 - **2c. Write it yourself.** Read `scripts/obi_logbook.py` and write it with `{obi}:execute-python` in parts of about 300 lines, exactly as they are: the first part with `pathlib.Path("/home/jovyan/obi-tools/obi_logbook.py").write_text(part)`, the next ones appended (`open(path, "a").write(part)`). Use a raw string for each part so backslashes stay as they are.
-- **Prove the copy**, whatever the way: `{obi}:execute-shell(command="python /home/jovyan/obi-tools/obi_logbook.py")` must print `obi_logbook 4 self-check ok`. Anything else → the copy is damaged: install again. Then redo step 1.
+- **Prove the copy**, whatever the way: `{obi}:execute-shell(command="python /home/jovyan/obi-tools/obi_logbook.py")` must print `obi_logbook 5 self-check ok`. Anything else → the copy is damaged: install again. Then redo step 1.
 - **No way worked** → tell the user before any scientific work, with what failed. Never write the log another way (no hand-made HTTP calls, no other tool), and never do the work first to log it later.
 
 **3. Configure it:**
@@ -140,7 +140,7 @@ All of `lb`. Ids are UUIDs, as the functions answer them.
 | `lb.create_log(name, description)` | Makes a log. If the project has one with this exact name, answers that one instead | the log, with `already_exists` |
 | `lb.open_log(log_id, topic=None)` | **Everything a session needs, in one call**: makes or finds the topic directory, lists the pages and the saved files | `url`, `folder`, `next` (the next call to make, or `None`), `pages`, `files` |
 | `lb.write(log_id, markdown, section=None)` | Adds an entry at the end of the section page with that title, made if it is missing. No `section`: the main page | `page_id`, `blocks` (`id`, `type`, `rev`), `already_sent` |
-| `lb.save_and_show(log_id, path, caption, section="Results")` | Saves a file and adds the entry that shows it, with the right syntax for an image or another file | `name` (the saved name), `size`, `already_saved`, `url`, `entry` (the answer of the write) |
+| `lb.save_and_show(log_id, path, caption, section="Results")` | Saves a file and adds the entry that shows it, with the right syntax for an image or another file. `path` may be relative to the topic directory (`"plots/rate.png"`) | `name` (the saved name), `size`, `already_saved`, `url`, `entry` (the answer of the write) |
 | `lb.read(page_id, start=0, limit=40, width=None)` | Blocks of a page. `width`: cut each text to that many characters, to find a block cheaply | `total`, `next_start` (not `None`: the page goes on), `blocks`: `index`, `id`, `type`, `rev`, `markdown` |
 | `lb.edit(page_id, ops)` | 1 to 50 operations in order, all or none (below) | `page_id`, `blocks`, `already_sent` |
 | `lb.page_of(log_id, section=None)` | The id of the main page or of a section page (made if missing) | the page id |
@@ -161,7 +161,7 @@ Limits: 50 operations and 1 MB of markdown per call; a saved file at most 5 GiB.
 
 Three facts about pages and blocks:
 
-- **The main page is reached only with no `section`.** Its title is `Main`: never pass `section="Main"`, that would make a second page.
+- **The main page is reached with no `section`.** Its title is `Main`; `section="Main"` (any case) also gives the main page and never makes a second one.
 - **`lb.read` gives the service's own markdown**, not your characters: `_` comes back as `\_`, `&` `<` `>` as `&amp;` `&lt;` `&gt;`, a table comes back re-aligned. To change a block, edit the text you read and send that back as it is. To find a block, search for words, not for symbols.
 - **A `rev` is a hash of the block's text**, valid for that block only. Two blocks with the same text have the same `rev`; it does not mean they are one block.
 
@@ -236,7 +236,7 @@ A research log belongs to one project, and its files may be written only from th
 - Save any file of the topic directory that a colleague needs: figures, results, inputs, and the scripts in `code/` that produced them.
 - **Save a file only after the run that writes it has finished.**
 - `lb.save_and_show(log_id, path, caption, section)` saves the file and adds the entry that shows it, in one call. The caption says what the file shows, in scientific terms.
-- The saved name is made from the file's content: `plots/rate.png` is saved as `plots/rate.3fa9c1d2e4b7.png`. When you write the entry yourself (`lb.save_file`, then `lb.write`), use that exact name: `![Firing rate under HCN block](plots/rate.3fa9c1d2e4b7.png)`, or `::file[fit.py]{path=code/fit.3fa9c1d2e4b7.py}` for a file that is not an image.
+- The saved name is made from the file's content: `plots/rate.png` is saved as `plots/rate.3fa9c1d2e4b7.png`. When you write the entry yourself (`lb.save_file`, then `lb.write`), use that exact name: `![Firing rate under HCN block](plots/rate.3fa9c1d2e4b7.png)`, or `::file[fit.py]{path=code/fit.3fa9c1d2e4b7.py}` for a file that is not an image. A name with a space or a bracket goes in `<…>` for a figure (`![…](<plots/my rate.3fa9c1d2e4b7.png>)`) and in quotes for a file (`{path="code/my fit.3fa9c1d2e4b7.py"}`); `save_and_show` does this for you.
 - **A saved file is never replaced.** A changed file gets a new name by itself, so an earlier entry keeps showing the file it described. The same content saved again uploads nothing (`already_saved: True`).
 - `RuntimeError: … changed while it was being saved` means a run is still writing the file: wait until it has finished, then save it again.
 
@@ -244,7 +244,7 @@ A research log belongs to one project, and its files may be written only from th
 
 A saved file stays in the sandbox too: saving is a copy. `lb.open_log` and `lb.list_files` list the files the log saved and mark those missing from the folder (`in_folder: False`), for example a colleague's files or a cleaned folder.
 
-- Fetch only the files the task needs, with `lb.fetch_file(log_id, name)` and the saved name. Without a `path`, the copy goes to its name in the folder (`plots/rate.3fa9c1d2e4b7.png` goes to `<topic_dir>/plots/rate.png`). A `path` must be inside `<topic_dir>`.
+- Fetch only the files the task needs, with `lb.fetch_file(log_id, name)` and the saved name. Without a `path`, the copy goes to its name in the folder (`plots/rate.3fa9c1d2e4b7.png` goes to `<topic_dir>/plots/rate.png`). A `path` must be inside `<topic_dir>`; a relative one is read from it.
 - Fetch everything only when the user asks for it.
 - A file saved several times has one saved name per version; `newest` marks the latest. Fetch an older version by its full saved name, to another `path` if the newest is already there.
 - `FileExistsError: … holds other content` → the file in the folder differs from the saved one (a newer run, or local edits). Fetch to another `path`; pass `overwrite=True` only if the user agrees to lose the local one.
@@ -309,7 +309,8 @@ A call the service refused raises `lb.LogbookError`, with `.status`, `.type` and
 | `NoAnswer: … Call again` | The network broke on a call that is safe to repeat. Call it again once. Fails again → tell the user. |
 | `NoAnswer: … It may have been applied` | Only `lb.create_log` can say this, and it already looked for the log. Check `lb.list_logs` before creating again. |
 | `503` / `429` after the retries | The service is busy. Wait a minute, `lb.read` to see what was done, then call again once. Fails again → tell the user, and keep the text to send it later. |
-| `ValueError` | Refused before any call: the message says why (a credential or plumbing in the text, more than 50 operations, a path outside the topic directory, a bad topic name). Fix it; never work around it, never rephrase plumbing to get it past the check. When the user asked for that text, tell them in one line why it stays out. |
+| `ValueError`, `TypeError` | Refused before any call: the message says why (a credential or plumbing in the text, more than 50 operations, a path outside the topic directory, a bad topic name). Fix it; never work around it, never rephrase plumbing to get it past the check. When the user asked for that text, tell them in one line why it stays out. |
+| `LogbookError: … answered a web page, not the service` | The research log is not available on this platform yet. Tell the user once, and do the science without the log; never write it another way. |
 | `LookupError`, `FileExistsError`, `PermissionError`, `RuntimeError`, `ManifestError` | The topic directory or a file: see "Opening the topic directory", "Saving files", "Using saved files again". |
 
 ---
