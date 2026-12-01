@@ -53,7 +53,7 @@ import requests
 
 VERSION = "3"
 
-ENV = os.environ.get("OBI_ENVIRONMENT", "production")
+ENV = os.environ.get("OBI_ENVIRONMENT", "staging")
 _ENTITYCORE = {
     "production": "https://cell-a.openbraininstitute.org/api/entitycore",
     "staging": "https://staging.cell-a.openbraininstitute.org/api/entitycore",
