@@ -360,7 +360,7 @@ Why these: <rationale for the selection over alternatives>
 | <condition> | <what it tests> | [`<uuid>`](https://<domain>/app/entity/<uuid>) |
 
 ## Results
-<Numbers with units. Each saved figure: its name and one line on what it shows.>
+<Numbers with units. Each figure is one `lb.save_and_show` entry, its caption saying what it shows; no extra line that names or points to it.>
 
 ## Interpretation
 <What this means for the objective. Include negative and surprising results.>
