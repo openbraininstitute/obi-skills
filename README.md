@@ -72,10 +72,13 @@ To test a branch before merging, run `claude --plugin-dir .` from a checkout, or
 
 ## Public OpenAI package
 
-Run the following command from a checkout with Git and Python 3 installed.
+From the repository root, build the ZIP with Git.
 
 ```sh
-python3 scripts/package-openai.py
+mkdir -p dist
+git archive --format=zip -o dist/open-brain-institute.zip HEAD -- \
+  plugin.json mcp.json LICENSE assets/logo.png \
+  ':(glob)skills/*/SKILL.md' ':(glob)skills/*/references/*.md'
 ```
 
 This builds `dist/open-brain-institute.zip` from **committed files at HEAD**. The ZIP contains the portable manifests, license, shared skill guides and references, and a 256 × 256 PNG made from the repository's OBI icon. The root `mcp.json` declares the production endpoint with Streamable HTTP. The package uses the repository's plugin name and release version. Keep the version in `plugin.json` in sync with the Claude manifest.
