@@ -1,6 +1,6 @@
 ---
 name: obi-logbook
-description: Generic skill — the scientific logbook convention for every OBI (Open Brain Institute) scientific workflow. Defines where the logbook lives, when to write to it, and (most importantly) what belongs in it — the science, not the plumbing. Invoke this skill at the start of any OBI scientific session (circuit simulation, disease modeling, single-cell/ME model building, ion channel fitting, skeletonization, data integration, visualization) and keep appending to the logbook as the session progresses. Every OBI scientific skill defers to this one for logbook mechanics and content rules, so read it once per session rather than re-deriving a format.
+description: Generic skill — the scientific logbook convention for every OBI (Open Brain Institute) scientific workflow. Defines where the logbook lives (the project's shared research log, written over HTTP from the sandbox with the logbook service API), when to write to it, and (most importantly) what belongs in it — the science, not the plumbing. Invoke this skill at the start of any OBI scientific session (circuit simulation, disease modeling, single-cell/ME model building, ion channel fitting, skeletonization, data integration, visualization) and keep adding to the logbook as the session progresses. Every OBI scientific skill defers to this one for logbook mechanics and content rules, so read it once per session rather than re-deriving a format.
 license: Apache-2.0
 ---
 
@@ -8,7 +8,23 @@ license: Apache-2.0
 
 Every OBI scientific session keeps a logbook. It is the lab notebook for the work: a colleague who was not in the room should be able to read it and understand **what scientific question was asked, what was done to answer it, what came out, and whether to trust it** — without ever needing to know which API was called.
 
-> **Related generic skills:** [[obi-sandbox-auth]] for credentials and consent flows, [[chat-obi-sandbox-bridge]] for getting files from the OBI sandbox to the user (Claude Chat / Claude Desktop). Neither of those belongs in the logbook's *content* — see "What never goes in" below. [[obi-links]] governs how ids, files, and jobs are turned into links; of those, only **entity links** belong in the logbook — see "Links in the logbook" below.
+> **Related generic skills:** [[obi-sandbox-auth]] for credentials and consent flows. It does not belong in the logbook's *content* — see "What never goes in" below. [[obi-links]] governs how ids, files, and jobs are turned into links; of those, only **entity links** belong in the logbook — see "Links in the logbook" below.
+
+---
+
+## Where the logbook lives
+
+The logbook is the project's **research log**: one shared, live record in the OBI web app. Every member of the project, and their agents, read it while you write. You write it from the sandbox, over HTTP: see "Calling the research log".
+
+| What | Where it goes | How |
+|---|---|---|
+| The logbook text | The research log | `lb.write`, `lb.edit` |
+| Plots, results, inputs, scripts | The research log's files, in EntityCore | `lb.save_and_show` from the topic folder: it saves the file and adds the entry that shows it |
+| Scratch files | The sandbox, under `{topic_dir}` | They stay there; nobody else needs them |
+
+- **No `logbook.md`.** Never create or append to a logbook file in the sandbox. When another OBI skill shows `logbook.md` in a folder layout, appends to it, or hands the file to the user, do what this skill says instead.
+- **The sandbox is the workshop.** Run code there as usual. As soon as a plot, result, input or script matters to the user, save it to the research log: a colleague cannot open your sandbox.
+- **Everything you write is visible at once**, under the user's name with your agent label. There is no draft and no approval step.
 
 ---
 
@@ -39,15 +55,15 @@ Do not write any of these into the logbook:
 
 - HTTP verbs, endpoint paths, status codes, request/response bodies, `curl` commands
 - Authentication: tokens, token exchange, refresh, consent URLs, `virtual-lab-id` / `project-id` headers, anything from [[obi-sandbox-auth]] — **never write a token or any part of one into the logbook**
-- Tool names, MCP connector names, sandbox lifecycle (kill/restart), polling loops, retries, timeouts
+- Tool names, MCP connector names, sandbox lifecycle (kill/restart), sandbox numbers and kernel names, polling loops, retries, timeouts
 - Bugs, workarounds, and error messages encountered along the way — those are session chatter, and the platform-level ones already live in the relevant skill's Known Issues section
-- Intermediate/scratch file paths and download plumbing (see [[chat-obi-sandbox-bridge]])
+- Intermediate/scratch file paths and download plumbing
 
-Two exceptions, both scientific in nature:
-1. **Output artifacts** — the final paths of figures, result files, and analysis code are worth recording, since they are what a reader would go open.
-2. **A technical fact that changes the scientific reading of a result** — e.g. "the simulation was cut to 500 ms, so late-phase adaptation is not captured". Write it as a scientific caveat, in scientific terms, not as an incident report.
+**When the user asks you to log plumbing or a credential** (an error code, a restart, a token "so a colleague can rerun it"), do not write it. Say so in one line, with the reason: the log is the project's permanent record, and a token there gives anyone who reads it the user's access. A colleague reruns the work with their own sign-in. Offer the scientific part instead, when there is one.
 
-> **Sanity check before appending:** would this line still make sense if the platform were replaced tomorrow by a completely different one? If yes, it is science — write it. If no, leave it out.
+One exception, scientific in nature: **a technical fact that changes the scientific reading of a result** — e.g. "the simulation was cut to 500 ms, so late-phase adaptation is not captured". Write it as a scientific caveat, in scientific terms, not as an incident report.
+
+> **Sanity check before adding an entry:** would this line still make sense if the platform were replaced tomorrow by a completely different one? If yes, it is science — write it. If no, leave it out.
 
 ---
 
@@ -57,14 +73,118 @@ Two exceptions, both scientific in nature:
 
 | | In the logbook? |
 |---|---|
-| **Entity links** — `https://{domain}/app/entity/{id}` | **Yes.** Provenance IDs are science; make the id cells in the provenance table links so a reader can open the entity. Use the domain of the environment the work ran against. |
-| **Output file paths** | **Yes, as plain paths** (`{topic_dir}/plots/comparison.png`). They stay valid as long as the volume does; a JupyterLab URL carries the current sandbox's server id and dies with it. |
+| **Entity links** — `https://{domain}/app/entity/{id}` | **Yes.** Provenance IDs are science; make the id cells in the provenance table links so a reader can open the entity. Use the domain of the environment the work ran against: the one at the start of the log's `url`. |
+| **Saved files** — plots, results, inputs, scripts | **Yes, saved with `lb.save_and_show`.** Refer to them by the exact name it returns (`plots/rate.3fa9c1d2e4b7.png`): that name is that exact file, for ever. A sandbox path is not a link: nobody but the user can open it. |
+| **Page links** — `:page[Results]{id=<page id>}` | **Yes.** Whenever a page sends the reader to another page of the same log ("Detail: Results and Interpretation"), write each name as a page link, inside the sentence: `Detail: :page[Results]{id=0193f2c4-…} and :page[Interpretation]{id=0193f2c5-…}.` The text in brackets is the page's title (write `]` as `\]` and `\` as `\\`). Link only a page that exists. For a link, take the id from `lb.list_pages(log_id)`, from the `pages` of `lb.open_log`, or from the `page_id` a write answered, never from `lb.page_of`: it makes the page when it is missing. |
 | **Workflow activity links** | **No.** Session plumbing — hand them to the user in the reply instead. |
 | **Download URLs, tokens, consent URLs** | **Never.** Credentials, not provenance — see "What never goes in" above. |
 
+## Calling the research log
+
+There are no logbook tools. The research log is a platform API like the others: you call it over HTTP **from the OBI sandbox** (`{obi}:execute-python`), as the user, with the token of [[obi-sandbox-auth]]. `{obi}` is the connected OBI server, whatever it is named here.
+
+**You never write the HTTP calls yourself.** This skill ships a tested client, [`scripts/obi_logbook.py`](scripts/obi_logbook.py). It is installed once in the user's sandbox home and used from then on. It exists because the calls are easy to get subtly wrong (a retry that adds an entry twice, half a file uploaded, a token in the log), and a wrong call here is seen by the whole project at once.
+
+### Set up, at session start
+
+Do these in order, before any scientific work. Each is one call.
+
+**1. Load the client.** In `{obi}:execute-python`:
+
+```python
+import importlib, sys; sys.path.insert(0, "/home/jovyan/obi-tools")
+importlib.invalidate_caches()
+import obi_logbook as lb
+lb = importlib.reload(lb)
+print(lb.VERSION)
+```
+
+It prints `6` → go to step 3. `ModuleNotFoundError`, or another version → step 2. `invalidate_caches` makes Python look at the folder again, so a client installed after a failed import is found in the same kernel. The reload reads the file again, so a kernel that kept an older copy in memory does not hide a missing or old file.
+
+**2. Install the client** (only when step 1 failed; the home is kept, so this is once per user, not per session). Use the first way that works, and go to the next one at once when a way fails:
+
+- **2a. The sandbox downloads it.** Read the file `scripts/obi_logbook.py.sha256` of this skill (one line: the SHA-256 of the client this skill was written for), then in `{obi}:execute-python`:
+
+  ```python
+  import hashlib, pathlib, urllib.request
+  url = "https://raw.githubusercontent.com/openbraininstitute/obi-skills/main/skills/obi-logbook/scripts/obi_logbook.py"
+  data = urllib.request.urlopen(url, timeout=30).read()
+  if hashlib.sha256(data).hexdigest() != "<the SHA-256 from obi_logbook.py.sha256>":
+      raise SystemExit("Not the client of this skill: install it the next way.")
+  folder = pathlib.Path("/home/jovyan/obi-tools"); folder.mkdir(exist_ok=True)
+  (folder / "obi_logbook.py").write_bytes(data)
+  ```
+
+  A 404 means the client of this skill is not published yet (a skill used from a branch, before its merge): go to 2b. A different SHA-256 means the published client is another version than your skill: never use it, go to 2b. Never skip the check: this code runs as the user.
+- **2b. Upload it from your side.** `{obi}:execute-shell(command="mkdir -p /home/jovyan/obi-tools")`, then `{obi}:get-sandbox-upload-url(path="/home/jovyan/obi-tools/obi_logbook.py")`, then from your shell: `curl -X PUT --data-binary @<this skill's folder>/scripts/obi_logbook.py "<upload_url>"`. The bytes do not pass through you. A refused connection (your shell may not reach that address) → 2c.
+- **2c. Write it yourself.** Read `scripts/obi_logbook.py` and write it with `{obi}:execute-python` in parts of about 300 lines, exactly as they are: the first part with `pathlib.Path("/home/jovyan/obi-tools/obi_logbook.py").write_text(part)`, the next ones appended (`open(path, "a").write(part)`). Use a raw string for each part so backslashes stay as they are.
+- **Prove the copy**, whatever the way: `{obi}:execute-shell(command="python /home/jovyan/obi-tools/obi_logbook.py")` must print `obi_logbook 6 self-check ok`. Anything else → the copy is damaged: install again. Then redo step 1.
+- **No way worked** → tell the user before any scientific work, with what failed. Never write the log another way (no hand-made HTTP calls, no other tool), and never do the work first to log it later.
+
+**3. Configure it:**
+
+```python
+lb.configure(client="<your client name>")
+```
+
+- It does the token exchange of [[obi-sandbox-auth]] itself and keeps the token id in the kernel: do not do that exchange by hand for the log. If you already have a persistent token id, pass it: `token_id="…"`. `"token": "sandbox"` in the answer means the sandbox's own token is used: the platform has no auth-manager (expected on a local platform), or auth-manager could not exchange this sandbox's token. The log works the same; that token cannot be renewed, so a later `401` is handled as "Answers that need you" says.
+- `client` is your own name in lower case (`claude-code`, `claude`, `cursor`, `kiro`, `opencode`, `chatgpt`, `codex`, …): your entries are shown under the user's name with a label made from it. `model` and `client_version` are optional.
+- It answers the environment, the ids of the lab and the project, the user it works as, and how many logs the project has. **Tell the user in one line which project the log will be written in**, by its name: `{obi}:get-default-virtual-lab-and-project` gives the names. It raises when the setup is not usable, and says what to do (an expired sandbox token: `{obi}:kill-sandbox`, then set up again).
+- The kernel keeps `lb` for the session. After a kernel or sandbox restart, redo steps 1 and 3.
+
+### The functions
+
+All of `lb`. Ids are UUIDs, as the functions answer them.
+
+| Function | What it does | Answer |
+|---|---|---|
+| `lb.list_logs(search=None, page_size=20)` | The logs of the project, last changed first. `search`: words of the name, in order | each: `id`, `name`, `description`, `updated_at`, `project_id`, `url` |
+| `lb.create_log(name, description)` | Makes a log. If the project has one with this exact name, answers that one instead | the log, with `already_exists` |
+| `lb.open_log(log_id, topic=None)` | **Everything a session needs, in one call**: makes or finds the topic directory, lists the pages and the saved files | `url`, `folder`, `next` (the next call to make, or `None`), `pages`, `files` |
+| `lb.write(log_id, markdown, section=None)` | Adds an entry at the end of the section page with that title, made if it is missing. No `section`: the main page | `page_id`, `blocks` (`id`, `type`, `rev`), `already_sent` |
+| `lb.save_and_show(log_id, path, caption, section="Results")` | Saves a file and adds the entry that shows it, with the right syntax for an image or another file. `path` may be relative to the topic directory (`"plots/rate.png"`) | `name` (the saved name), `size`, `already_saved`, `url`, `entry` (the answer of the write) |
+| `lb.read(page_id, start=0, limit=40, width=None)` | Blocks of a page. `width`: cut each text to that many characters, to find a block cheaply | `total`, `next_start` (not `None`: the page goes on), `blocks`: `index`, `id`, `type`, `rev`, `markdown` |
+| `lb.edit(page_id, ops)` | 1 to 50 operations in order, all or none (below) | `page_id`, `blocks`, `already_sent` |
+| `lb.page_of(log_id, section=None)` | The id of the main page or of a section page (made if missing) | the page id |
+| `lb.list_pages(log_id)` | The pages in order | each: `id`, `kind` (`main` or `section`), `title`, `position` |
+| `lb.save_file(log_id, path)` | Saves a file with no entry (use `save_and_show` unless you write the entry yourself) | `name`, `size`, `already_saved`, `url` |
+| `lb.list_files(log_id)` | The files saved to the log, a colleague's too | each: `name`, `local_name`, `size`, `last_modified`, `newest`, `in_folder` |
+| `lb.fetch_file(log_id, name, path=None, overwrite=False)` | Copies a saved file into the topic directory | `name`, `path`, `size`, `already_there` |
+| `lb.open_folder(log_id, topic=None, adopt=False)` | The topic directory alone (`open_log` calls it) | the folder |
+
+The `ops` of `lb.edit`:
+
+- `{"append": "<markdown>"}` adds at the end of the page.
+- `{"insertAfter": "<block id>", "markdown": "…"}` and `{"insertBefore": "<block id>", "markdown": "…"}` add next to a block.
+- `{"replace": "<block id>", "rev": "<rev>", "markdown": "…"}` rewrites a block; it keeps its id, and only the words that changed lose their author.
+- `{"delete": "<block id>", "rev": "<rev>"}` removes a block.
+
+Limits: 50 operations and 1 MB of markdown per call; a saved file at most 5 GiB.
+
+Three facts about pages and blocks:
+
+- **The main page is reached with no `section`.** Its title is `Main`; `section="Main"` (any case) also gives the main page and never makes a second one.
+- **`lb.read` gives the service's own markdown**, not your characters: `_` comes back as `\_`, `&` `<` `>` as `&amp;` `&lt;` `&gt;`, a table comes back re-aligned. To change a block, edit the text you read and send that back as it is. To find a block, search for words, not for symbols.
+- **A `rev` is a hash of the block's text**, valid for that block only. Two blocks with the same text have the same `rev`; it does not mean they are one block.
+
+### What the client guarantees
+
+So you do not do these yourself, and do not work around them:
+
+- **A write is applied once.** Its idempotency key is made from its content: the very same entry sent again, by you or by a retry, is not added twice (`already_sent: True`). An entry with any word changed is a new entry.
+- **It retries only what is safe**: a network failure, or a busy answer (429, 502, 503, 504), on reads and on writes that carry a key; up to 5 tries with a growing wait. A 401 gets one new token.
+- **It never sends a credential or plumbing to the log**: text holding a token, a bearer header or a signed address, or session plumbing (an HTTP status, an API or tool name, a kernel or sandbox restart), is refused before any call, even when the user asked for it.
+- **A file is saved whole or not at all**: storage takes only the bytes of the hash that was signed, a file that changes during the save is refused, and a fetched file is checked against its hash and moved into place only when complete.
+- **It keeps to the log's folder and project**: it saves and fetches only inside the topic directory, never the manifest, and refuses a log of another project.
+- **It never overwrites your work**: a fetch onto a file with other content is refused unless you pass `overwrite=True`.
+
+For reference only, the calls it makes: EntityCore `GET`/`POST /api/entitycore/research-log` (the logs), `…/research-log/{id}/assets/{folder}/list` and `/download` (the files); logbook service `GET /api/logbook/v1/research/{id}` and `POST …/page` (the pages), `GET`/`POST /api/logbook/v1/page/{id}/content` (the blocks), `POST /api/logbook/v1/research/{id}/upload` then a presigned `PUT` (a file). Headers: `Authorization`, `virtual-lab-id`, `project-id`, `x-request-origin`, and `idempotency-key` on every logbook `POST`.
+
+---
+
 ## The sandbox directory convention
 
-This layout governs **all** OBI scientific work on the sandbox, not just the logbook. Every skill that writes a file follows it.
+The sandbox is where code runs. This layout governs **all** OBI scientific work on the sandbox. Every skill that writes a file follows it.
 
 **One directory per topic, at the root of the persistent volume:**
 
@@ -72,16 +192,7 @@ This layout governs **all** OBI scientific work on the sandbox, not just the log
 /home/jovyan/<topic>/
 ```
 
-`<topic>` is the scientific subject of the conversation, in kebab-case — `alzheimer-ca1`, `nav1.6-fitting`, `v1-microcircuit`, `thalamic-mesh-skeletons`. It names *what is being studied*, not which workflow or API is being used: everything a conversation produces lands under one topic, even when the work spans several skills. One conversation, one topic directory, one logbook.
-
-`/home/jovyan` is network-mounted (EFS) and survives across sessions and conversations; everything else in the sandbox — and the whole client-side sandbox in Claude Chat — resets. Create and append files there via the OBI sandbox's Python execution, never in the client-side sandbox.
-
-### If the topic directory already exists
-
-Check before creating, and **never write blind into an existing topic directory** — another conversation's results and logbook may be in it.
-
-- **Continuing that work** → reuse the directory and append to its existing `logbook.md`, stating explicitly that you are resuming it. Do not start a second logbook.
-- **Unrelated work that happens to collide** → choose a more specific topic name (`alzheimer-ca1-hcn-sweep` rather than a second `alzheimer-ca1`). A name that collides is usually a name that was too vague anyway.
+`<topic>` is the scientific subject of the conversation, in kebab-case — `alzheimer-ca1`, `nav1.6-fitting`, `v1-microcircuit`, `thalamic-mesh-skeletons`. It names *what is being studied*, not which workflow or API is being used: everything a conversation produces lands under one topic, even when the work spans several skills. One conversation, one topic directory, one research log. (`/home/jovyan/obi-tools/` is not a topic: it holds the client. Leave it alone.)
 
 ### Inside a topic directory
 
@@ -89,7 +200,7 @@ A fixed backbone, plus input directories named for what they actually hold:
 
 ```
 /home/jovyan/<topic>/
-├── logbook.md          ← always at the topic root
+├── manifest.json       ← written by lb.open_log; never touch it
 ├── <inputs…>/          ← one dir per input kind, named for its contents
 ├── results/            ← raw outputs; one subdir per condition when comparing
 │   ├── <condition-a>/
@@ -98,76 +209,134 @@ A fixed backbone, plus input directories named for what they actually hold:
 └── code/               ← every script written, for reproducibility
 ```
 
-`logbook.md`, `plots/`, `code/`, and `results/` are the backbone — always present, always named this way, so any skill and any later conversation can find them without asking. The input directories are workflow-specific: name them for their contents (`circuit-original/`, `circuit-disease/`, `meshes/`, `recordings/`, `morphologies/`). Where a workflow compares conditions, mirror those condition names under `results/`.
+`plots/`, `code/`, and `results/` are the backbone — always present, always named this way, so any skill and any later conversation can find them without asking. The input directories are workflow-specific: name them for their contents (`circuit-original/`, `circuit-disease/`, `meshes/`, `recordings/`, `morphologies/`), and create them yourself inside the topic directory. Where a workflow compares conditions, mirror those condition names under `results/`.
 
-Set this up **before any scientific work starts**:
+### Opening the topic directory
 
-```python
-# on the OBI sandbox
-import os
+`lb.open_log(log_id)`, right after the research log is found or created, **before any scientific work starts**. Never create the topic directory by hand.
 
-topic_dir = "/home/jovyan/<topic>"                 # kebab-case scientific subject of this conversation
+- **`folder` is a path** (an earlier conversation, or the same home in another project) → use it.
+- **`folder` is `None`** (the log has no folder yet) → `lb.open_log(log_id, topic="<kebab-case>")`: it creates `/home/jovyan/<topic>/` with `plots/`, `results/` and `code/`, and writes its `manifest.json`.
+- **`FileExistsError: … belongs to another research log`** → choose a more specific topic name (`alzheimer-ca1-hcn-sweep` rather than a second `alzheimer-ca1`). A name that collides is usually a name that was too vague anyway.
+- **`FileExistsError: … exists with no manifest`** (work from before the research log) → ask the user whether it holds the work of this log. Only on a yes: `lb.open_folder(log_id, topic, adopt=True)`. Adopting uploads nothing.
+- **`ManifestError: … manifest.json cannot be read`** → tell the user. Do not repair it.
+- **Never write, edit, move or delete `manifest.json`.** It ties the folder to its research log and its project, and every save checks it.
 
-if os.path.exists(topic_dir):
-    print("EXISTS — resume this topic, or pick a more specific name:")
-    print(sorted(os.listdir(topic_dir)))
-else:
-    for sub in ["results", "plots", "code"]:       # + the input dirs this workflow needs,
-        os.makedirs(f"{topic_dir}/{sub}")          # + results/<condition> per condition
+**Use `folder` as `topic_dir`, the root for every sandbox path for the rest of the conversation.** Build absolute paths from it — never scatter files in `/tmp`, `~`, or a bare `/home/jovyan/outputs`, which either do not survive or cannot be traced back to the work that produced them.
 
-logbook_path = f"{topic_dir}/logbook.md"
-print(topic_dir)
-```
+### A research log in another project
 
-**Use `topic_dir` as the root for every sandbox path for the rest of the conversation.** Build absolute paths from it — never scatter files in `/tmp`, `~`, or a bare `/home/jovyan/outputs`, which either do not survive or cannot be traced back to the work that produced them.
+A research log belongs to one project, and its files may be written only from that project.
 
-**If no OBI sandbox is in play** (e.g. a pure REST-API session driven from a local machine), keep the identical structure locally under `./obi-sessions/<topic>/` and tell the user where it is. The layout, format, and content rules are all the same.
+- The user names a log that `lb.list_logs` does not find → `{obi}:list-virtual-labs-and-projects` shows the user's other projects. Look in one with `lb.WORKSPACE = ("<vlab_id>", "<project_id>")`, then `lb.list_logs(...)`; set `lb.WORKSPACE` back when it is not there.
+- The log is in another project → tell the user which project it is in and ask whether to work there. Ask **once per topic** in the conversation, not on every call.
+- On a yes, keep `lb.WORKSPACE` on that workspace and pass the same `vlab_id` and `project_id` on every `{obi}` sandbox tool call for this topic. Nothing is copied between projects; the home is the same, so `lb.open_log` finds the folder if the user worked on it before.
+- A `PermissionError: This log is in project …`, or a `403` / `404` on a log you know exists, means the same thing: ask the user, then work in that log's project.
+
+### Saving files
+
+- Save any file of the topic directory that a colleague needs: figures, results, inputs, and the scripts in `code/` that produced them.
+- **Save a file only after the run that writes it has finished.**
+- `lb.save_and_show(log_id, path, caption, section)` saves the file and adds the entry that shows it, in one call. The caption says what the file shows, in scientific terms.
+- The saved name is made from the file's content: `plots/rate.png` is saved as `plots/rate.3fa9c1d2e4b7.png`. When you write the entry yourself (`lb.save_file`, then `lb.write`), use that exact name: `![Firing rate under HCN block](plots/rate.3fa9c1d2e4b7.png)`, or `::file[fit.py]{path=code/fit.3fa9c1d2e4b7.py}` for a file that is not an image. A name with a space or a bracket goes in `<…>` for a figure (`![…](<plots/my rate.3fa9c1d2e4b7.png>)`) and in quotes for a file (`{path="code/my fit.3fa9c1d2e4b7.py"}`); `save_and_show` does this for you.
+- **A saved file is never replaced.** A changed file gets a new name by itself, so an earlier entry keeps showing the file it described. The same content saved again uploads nothing (`already_saved: True`).
+- `RuntimeError: … changed while it was being saved` means a run is still writing the file: wait until it has finished, then save it again.
+
+### Using saved files again
+
+A saved file stays in the sandbox too: saving is a copy. `lb.open_log` and `lb.list_files` list the files the log saved and mark those missing from the folder (`in_folder: False`), for example a colleague's files or a cleaned folder.
+
+- Fetch only the files the task needs, with `lb.fetch_file(log_id, name)` and the saved name. Without a `path`, the copy goes to its name in the folder (`plots/rate.3fa9c1d2e4b7.png` goes to `<topic_dir>/plots/rate.png`). A `path` must be inside `<topic_dir>`; a relative one is read from it.
+- Fetch everything only when the user asks for it.
+- A file saved several times has one saved name per version; `newest` marks the latest. Fetch an older version by its full saved name, to another `path` if the newest is already there.
+- `FileExistsError: … holds other content` → the file in the folder differs from the saved one (a newer run, or local edits). Fetch to another `path`; pass `overwrite=True` only if the user agrees to lose the local one.
 
 ---
 
 ## When to write
 
-Append as you go. **Never reconstruct the logbook at the end of the session** — by then the reasoning behind each choice has been lost, and a session that fails partway leaves nothing behind.
+Add as you go. **Never reconstruct the logbook at the end of the session** — by then the reasoning behind each choice has been lost, and a session that fails partway leaves nothing behind.
 
-| Moment | Append |
+| Moment | Add |
 |---|---|
-| Session start | Front-matter block + the scientific question / objective |
+| Session start | The scientific question / objective |
 | A scientific choice is made | What was chosen, and the reason it was chosen over alternatives |
 | A parameter is set or changed | Value, units, scope, and citation — before running anything with it |
+| An input is prepared | Save it if it matters to the user (a recording, a modified circuit, a parameter table), then say what it is |
 | A run is launched | What is being run, under what protocol, and what it is expected to show |
-| A run finishes | The numbers that came out, with units |
-| A figure is produced | Its path and one line on what it shows |
+| A run finishes | The numbers that came out, with units; save the result files that matter and the script that produced them |
+| A figure is produced | Save it, then one line on what it shows |
 | Interpretation forms | What the result means, including surprises and negative results |
-| Session end | Results summary, caveats, next steps; flip `status` to `complete` |
-
-Appending is a plain file append on the OBI sandbox:
-
-```python
-with open(logbook_path, "a") as f:
-    f.write("\n## Circuit Selection\n"
-            "- ...\n")
-```
+| Session end | Results summary, caveats, next steps, and that the work is complete |
 
 **Cite before you use.** Any biophysical parameter that came from the literature gets its reference recorded at the moment it is adopted. An unattributed parameter is a defect, not a shortcut.
+
+### The calls
+
+Follow this list in order. A step is done only when its call answered without an error.
+
+1. **Set up** (above): load, install if needed, configure. Tell the user the project.
+2. **Find the log.** `lb.list_logs()`. Is this topic already there? Match by meaning, not by spelling: a person may have typed the title in the web app. **Found** → resume that log and say so. **Not found** → `lb.create_log(name, description)`, with the title as its name and the scientific question as its description.
+3. **Open it.** `lb.open_log(log_id)` (with `topic=` when `folder` is `None`). Keep `log_id` and `folder` for the whole session. Look at `pages`: the sections already written, by you earlier or by a colleague.
+4. **Write the objective first**, before any work. On a new log: the question in one or two sentences on the main page (`lb.write(log_id, "…")`), then the fuller version (the question, and why this workflow can answer it) with `section="Objective"`. On a resumed log both are there already: write nothing here.
+5. **At every moment of the table above**, one `lb.write(log_id, markdown, section="<section of the Structure below>")`. It needs no read first, and makes the section's page the first time.
+6. **A plot, result, input or script that matters**, once the run that writes it has finished: `lb.save_and_show(log_id, path, caption, section)` (a figure or a result file under `Results`, an input under `Inputs & Provenance`, a script under `Outputs`). That entry is the record of the file: do not also list it by hand.
+7. **Changing or removing earlier text**: the page id is `lb.page_of(log_id, "<section>")` (or the `page_id` a write answered). `lb.read(page_id, width=80)` to find the block, `lb.read(page_id, start=<its index>, limit=1)` for its whole text and `rev`, then one `lb.edit(page_id, ops)` with `replace` (the whole block with the words changed) or `delete`. A table is one block: to change one row, read that block whole and replace it. Never rewrite a page to change a line.
+8. **Session end**: the last entries, then the report on the main page (see "The main page"): `lb.write(log_id, "…")` adds it after the question, which stays. Then give the user the `url` of the log.
+
+**Every session ends with the `url` of the log in your last message**, a short follow-up session too: the user opens the log from there.
+
+Before you tell the user a step of the work is done, its entry is in the log. If a write failed and you could not repair it, say so to the user: never report as logged what is not.
+
+- **Print only what you need.** A page can be long: use `width` and `limit`, never print a whole page to find one block.
+- **One entry per moment, not one per sentence.** Several facts of the same moment go in one `lb.write` (one call, one change); a table is one entry.
+- **At most 1 MB of markdown per call.** A longer text (a big table, a long raw output) is a saved file with a short entry that points to it.
+- **`already_sent: True`** means this very same change was sent before: it is applied once, not twice. If its text is not on the page (`lb.read`), someone removed it since: send it with a word changed if it must be there.
+- **An old `logbook.md`** in the topic directory (work from before the research log): add its text as the first entry of the log, then replace the content of the file with one line that gives the `url` of the log. After that, write only to the log.
+
+### Answers that need you
+
+A call the service refused raises `lb.LogbookError`, with `.status`, `.type` and a message that says what to do. `lb.NoAnswer` is the same error with status 0: no usable answer came. Every function's docstring lists what it takes, answers and raises (`help(lb.save_file)`). The client has already retried what was safe to retry: do not loop on an error yourself.
+
+| Error | Do |
+|---|---|
+| `409 block-changed` | Someone edited that block since your read. `lb.read` again and redo the edit on the new text, never over it. |
+| `409 block-missing` | The block is gone. `lb.read` again. |
+| `409 page-full` | The page is at its size limit. Put the rest in another section, or in a saved file. |
+| `413 too-large` | Split the text into several calls, or save it as a file. |
+| `422 validation` | An argument is wrong (an id that is not a UUID, an empty title): the message names it. Fix it and call again. |
+| `401` | The token is gone. Run `lb.configure(client=...)` again (it gets a new token) and repeat the call. Still 401 → `{obi}:kill-sandbox`, then set up again. |
+| `403 forbidden` | You may not write in this log (read access only, or another project). Tell the user, or see "A research log in another project". |
+| `404 not-found` | No such log or page in this project: `lb.list_logs` / `lb.open_log` again, or see "A research log in another project". |
+| `NoAnswer: … Call again` | The network broke on a call that is safe to repeat. Call it again once. Fails again → tell the user. |
+| `NoAnswer: … It may have been applied` | Only `lb.create_log` can say this, and it already looked for the log. Check `lb.list_logs` before creating again. |
+| `503` / `429` after the retries | The service is busy. Wait a minute, `lb.read` to see what was done, then call again once. Fails again → tell the user, and keep the text to send it later. |
+| `ValueError`, `TypeError` | Refused before any call: the message says why (a credential or plumbing in the text, more than 50 operations, a path outside the topic directory, a bad topic name). Fix it; never work around it, never rephrase plumbing to get it past the check. When the user asked for that text, tell them in one line why it stays out. |
+| `LogbookError: … answered a web page, not the service` | The research log is not available on this platform yet. Tell the user once, and do the science without the log; never write it another way. |
+| `LookupError`, `FileExistsError`, `PermissionError`, `RuntimeError`, `ManifestError` | The topic directory or a file: see "Opening the topic directory", "Saving files", "Using saved files again". |
 
 ---
 
 ## Structure
 
-Front matter, then sections in the order the work happened. Sections that do not apply to a given workflow are simply omitted — this is a shape to fill in, not a form to complete.
+A research log is a set of pages that people and agents edit at the same time. Each page is edited on its own, so a colleague can fix the Caveats while you add to the Results.
+
+### The main page
+
+The first page of every log. It is the report a reader opens first, short:
+
+- At session start: the scientific question in one or two sentences, and why this workflow can answer it.
+- At session end: what was found, in a few sentences with the key numbers and units, and whether to trust it. Name the sections a reader should open for the detail, each as a page link (`:page[Results]{id=…}`, see "Links in the logbook"): the list of pages beside the text is not always on screen, a link in the sentence always is.
+
+The detail never goes here: it goes in the section pages.
+
+### The section pages
+
+One page per section of the shape below, titled with the section's name exactly as written here (`Objective`, `Inputs & Provenance`, `Parameters`, `Protocol`, `Runs`, `Results`, `Interpretation`, `Caveats`, `Outputs`, `Next Steps`), created the first time that section has something to say, so the pages come in the order the work happened. Each moment of "When to write" adds one entry to its section's page; a section grows by entries, it is never written once at the end. A section that does not apply to a given workflow gets no page — this is a shape to fill in, not a form to complete. The name and description of the research log replace a title block: there is no front matter and no status field. Each page starts with its content: no `##` heading that repeats its title.
+
+The shape: each `##` line below is a section page's title, and what follows it is what goes on that page.
 
 ```markdown
----
-topic: <topic, e.g. nav1.6-fitting>
-workflow: <what was done, e.g. ion-channel-fitting; list several if the topic spans skills>
-objective: <one line — the scientific question>
-date: <YYYY-MM-DD>
-topic_dir: /home/jovyan/<topic>
-status: in-progress | complete
----
-
-# <Title> — Session Log
-
 ## Objective
 <The scientific question, and why this workflow can answer it.>
 
@@ -182,6 +351,8 @@ Why these: <rationale for the selection over alternatives>
 | Parameter | Baseline | Used | Units | Applies to | Reference |
 |---|---|---|---|---|---|
 
+<No source for a value: write `assumption` in Reference, and say why under Caveats.>
+
 ## Protocol
 <Stimulus, duration, recordings, conditions, replicates/seeds, what is held constant between conditions.>
 
@@ -191,7 +362,7 @@ Why these: <rationale for the selection over alternatives>
 | <condition> | <what it tests> | [`<uuid>`](https://<domain>/app/entity/<uuid>) |
 
 ## Results
-<Numbers with units. Figures: path + one line on what each shows.>
+<Numbers with units. Each figure is one `lb.save_and_show` entry, its caption saying what it shows; no extra line that names or points to it.>
 
 ## Interpretation
 <What this means for the objective. Include negative and surprising results.>
@@ -200,9 +371,7 @@ Why these: <rationale for the selection over alternatives>
 <Limits on how far the result can be pushed.>
 
 ## Outputs
-- Figures: <paths>
-- Data: <paths>
-- Code: <topic_dir>/code/
+<One `lb.save_and_show` entry per script and per file that fits no other section. Nothing else: no hand-made list.>
 
 ## Next Steps
 <What the result suggests doing next.>
@@ -212,17 +381,18 @@ Why these: <rationale for the selection over alternatives>
 
 ## Presenting it
 
-The logbook is a deliverable, not a byproduct — hand it to the user alongside the figures at the end of the session, and any time they ask what was done.
-
-In Claude Chat / Claude Desktop, finalize the logbook on EFS first, then bridge the finished file over to the user using the pattern in [[chat-obi-sandbox-bridge]]. The copy that reaches the user is a **presentation snapshot**; the canonical copy always stays at `{topic_dir}/logbook.md` and survives the conversation.
+The logbook is a deliverable, not a byproduct. At the end of the session, and any time the user asks what was done, give them the `url` of the research log. Nothing is copied or bridged: the user and their colleagues open it in the web app, with the saved figures in it.
 
 ---
 
 ## Guardrails
 
-- **One logbook per topic directory.** Resuming earlier work means appending to that topic's existing logbook, not starting a fresh one — say so explicitly when resuming.
+- **One research log per topic.** Resuming earlier work means continuing that topic's log, found with `lb.list_logs`, not starting a fresh one — say so explicitly when resuming.
 - **Write it during the session, not after.**
 - **Never log secrets.** No tokens, no consent URLs, no auth headers — see [[obi-sandbox-auth]].
 - **Record negative results.** A modification that changed nothing is a finding and belongs in the logbook.
 - **Units are mandatory** on every numeric value.
 - **Never invent a citation.** If a parameter has no source, record it explicitly as an assumption under Caveats.
+- **Save what a colleague needs.** A figure, result or script that stays only in the sandbox is invisible to everyone but the user.
+- **Never call the endpoints by hand, and never change the client.** If it refuses something, the refusal is the answer.
+- **Never touch `manifest.json`**, and never write to a research log of another project without the user's yes.
