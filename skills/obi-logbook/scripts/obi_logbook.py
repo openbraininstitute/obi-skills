@@ -52,7 +52,7 @@ import time
 
 import requests
 
-VERSION = "5"
+VERSION = "6"
 
 ENV = os.environ.get("OBI_ENVIRONMENT", "staging")
 _ENTITYCORE = {
@@ -134,7 +134,8 @@ def configure(client, token_id=None, client_version=None, model=None):
     Call it once per kernel, before any other function. It does the token exchange of the
     obi-sandbox-auth skill itself: it trades the short-lived OBI_ACCESS_TOKEN for a persistent
     token id, kept in this kernel only, and mints fresh access tokens from it. On a platform with
-    no auth-manager it uses OBI_ACCESS_TOKEN directly.
+    no auth-manager, or when auth-manager cannot exchange the token, it uses OBI_ACCESS_TOKEN
+    directly.
 
     Args:
         client: Your own name in lower case, for example "claude-code" or "cursor". The service
@@ -149,8 +150,8 @@ def configure(client, token_id=None, client_version=None, model=None):
 
     Raises:
         RuntimeError: The sandbox has no workspace, or no OBI_ACCESS_TOKEN.
-        LogbookError: The sandbox token has expired (kill-sandbox, then set up again), the token
-            is refused, or EntityCore does not answer.
+        LogbookError: The sandbox token has expired (kill-sandbox, then set up again), EntityCore
+            refuses the token, or EntityCore does not answer.
     """
     global _origin, _token_id
     _origin = {k: v for k, v in {"client": client, "surface": "mcp", "clientVersion": client_version, "model": model}.items() if v}
@@ -163,23 +164,23 @@ def _exchange():
     """Trades OBI_ACCESS_TOKEN for a persistent token id at auth-manager.
 
     Returns:
-        The token id, or None when the platform has no auth-manager (404 or no answer).
+        The token id, or None when OBI_ACCESS_TOKEN is to be used as it is: the platform has no
+        auth-manager (404 or no answer), or auth-manager cannot exchange this token. `check`
+        then proves that the token works.
 
     Raises:
-        LogbookError: auth-manager refused the exchange.
+        LogbookError: The sandbox token has expired.
     """
     try:
         r = _http.post(f"{HOST}/api/auth-manager/v1/token-exchange", timeout=30,
                        headers={"Authorization": "Bearer " + _sandbox_token()})
     except NETWORK:
         return None
-    if r.status_code == 404:
-        return None
-    if r.status_code >= 400:
-        if "token_not_active" in r.text:
-            raise LogbookError(r.status_code, "The sandbox token has expired. Call kill-sandbox, then set up again.")
-        raise LogbookError(r.status_code, _problem(r))
-    return r.json()["data"]["id"]
+    if r.status_code < 400:
+        return r.json()["data"]["id"]
+    if "token_not_active" in r.text:
+        raise LogbookError(r.status_code, "The sandbox token has expired. Call kill-sandbox, then set up again.")
+    return None
 
 
 def check():
@@ -995,18 +996,18 @@ def _selfcheck():
         raise AssertionError(f"edit accepted {str(bad)[:40]}")
 
     class Answer:
-        def __init__(self, status, content_type="application/json"):
-            self.status_code, self.text = status, ""
+        def __init__(self, status, content_type="application/json", text=""):
+            self.status_code, self.text = status, text
             self.headers = {"retry-after": "0", "content-type": content_type}
 
         def json(self):
-            return {"data": {"access_token": "t", "expires_in": 3600}, "type": "x"}
+            return {"data": {"access_token": "t", "expires_in": 3600, "id": "token-id"}, "type": "x"}
 
     class Network:
         """Fakes the network: each call gets the next answer, or raises it when it is an error."""
 
-        def __init__(self, *answers):
-            self.queue, self.sent = list(answers), []
+        def __init__(self, *answers, posts=()):
+            self.queue, self.sent, self.posts = list(answers), [], list(posts)
 
         def request(self, *args, **kw):
             self.sent.append(args)
@@ -1016,7 +1017,10 @@ def _selfcheck():
             return answer if isinstance(answer, Answer) else Answer(answer)
 
         def post(self, *args, **kw):
-            return Answer(200)
+            answer = self.posts.pop(0) if self.posts else Answer(200)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
 
     def refused(*answers, method="GET", error=LogbookError):
         """Returns the calls sent when `call` raised `error`, as it must."""
@@ -1028,9 +1032,20 @@ def _selfcheck():
             return len(_http.sent)
         raise AssertionError(f"no {error.__name__} for {answers}")
 
-    real = _http, time.sleep, _token_id
+    real = _http, time.sleep, _token_id, os.environ.get("OBI_ACCESS_TOKEN")
     time.sleep, _token_id = (lambda s: None), "id"
+    os.environ.setdefault("OBI_ACCESS_TOKEN", "sandbox-token")
     try:
+        _http = Network(posts=[Answer(200), Answer(404), requests.ConnectionError(),
+                               Answer(400, text="creating a new session is needed"), Answer(502)])
+        assert [_exchange() for _ in range(5)] == ["token-id", None, None, None, None]
+        _http = Network(posts=[Answer(400, text="token_not_active")])
+        try:
+            _exchange()
+        except LogbookError as expired:
+            assert "expired" in expired.detail
+        else:
+            raise AssertionError("an expired sandbox token was accepted")
         _http = Network(*[503] * (TRIES - 1), 401, 200)
         assert call("GET", "u").status_code == 200 and len(_http.sent) == TRIES + 1
         assert refused(*[503] * TRIES) == TRIES
@@ -1040,7 +1055,9 @@ def _selfcheck():
         _http = Network(requests.ConnectionError(), 200)
         assert call("POST", "u", key="k" * 8).status_code == 200 and len(_http.sent) == 2
     finally:
-        _http, time.sleep, _token_id = real
+        _http, time.sleep, _token_id = real[:3]
+        if real[3] is None:
+            del os.environ["OBI_ACCESS_TOKEN"]
         _token.update(value=None, until=0.0)
     print("obi_logbook", VERSION, "self-check ok")
 

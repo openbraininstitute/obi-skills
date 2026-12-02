@@ -93,12 +93,13 @@ Do these in order, before any scientific work. Each is one call.
 
 ```python
 import importlib, sys; sys.path.insert(0, "/home/jovyan/obi-tools")
+importlib.invalidate_caches()
 import obi_logbook as lb
 lb = importlib.reload(lb)
 print(lb.VERSION)
 ```
 
-It prints `5` → go to step 3. `ModuleNotFoundError`, or another version → step 2. The reload reads the file again, so a kernel that kept an older copy in memory does not hide a missing or old file.
+It prints `6` → go to step 3. `ModuleNotFoundError`, or another version → step 2. `invalidate_caches` makes Python look at the folder again, so a client installed after a failed import is found in the same kernel. The reload reads the file again, so a kernel that kept an older copy in memory does not hide a missing or old file.
 
 **2. Install the client** (only when step 1 failed; the home is kept, so this is once per user, not per session). Use the first way that works, and go to the next one at once when a way fails:
 
@@ -114,10 +115,10 @@ It prints `5` → go to step 3. `ModuleNotFoundError`, or another version → st
   (folder / "obi_logbook.py").write_bytes(data)
   ```
 
-  A different SHA-256 means the published client is another version than your skill: never use it, go to 2b. Never skip the check: this code runs as the user.
+  A 404 means the client of this skill is not published yet (a skill used from a branch, before its merge): go to 2b. A different SHA-256 means the published client is another version than your skill: never use it, go to 2b. Never skip the check: this code runs as the user.
 - **2b. Upload it from your side.** `{obi}:execute-shell(command="mkdir -p /home/jovyan/obi-tools")`, then `{obi}:get-sandbox-upload-url(path="/home/jovyan/obi-tools/obi_logbook.py")`, then from your shell: `curl -X PUT --data-binary @<this skill's folder>/scripts/obi_logbook.py "<upload_url>"`. The bytes do not pass through you. A refused connection (your shell may not reach that address) → 2c.
 - **2c. Write it yourself.** Read `scripts/obi_logbook.py` and write it with `{obi}:execute-python` in parts of about 300 lines, exactly as they are: the first part with `pathlib.Path("/home/jovyan/obi-tools/obi_logbook.py").write_text(part)`, the next ones appended (`open(path, "a").write(part)`). Use a raw string for each part so backslashes stay as they are.
-- **Prove the copy**, whatever the way: `{obi}:execute-shell(command="python /home/jovyan/obi-tools/obi_logbook.py")` must print `obi_logbook 5 self-check ok`. Anything else → the copy is damaged: install again. Then redo step 1.
+- **Prove the copy**, whatever the way: `{obi}:execute-shell(command="python /home/jovyan/obi-tools/obi_logbook.py")` must print `obi_logbook 6 self-check ok`. Anything else → the copy is damaged: install again. Then redo step 1.
 - **No way worked** → tell the user before any scientific work, with what failed. Never write the log another way (no hand-made HTTP calls, no other tool), and never do the work first to log it later.
 
 **3. Configure it:**
@@ -126,7 +127,7 @@ It prints `5` → go to step 3. `ModuleNotFoundError`, or another version → st
 lb.configure(client="<your client name>")
 ```
 
-- It does the token exchange of [[obi-sandbox-auth]] itself and keeps the token id in the kernel: do not do that exchange by hand for the log. If you already have a persistent token id, pass it: `token_id="…"`. `"token": "sandbox"` in the answer means the platform has no auth-manager: the sandbox's own token is used, which is expected on a local platform.
+- It does the token exchange of [[obi-sandbox-auth]] itself and keeps the token id in the kernel: do not do that exchange by hand for the log. If you already have a persistent token id, pass it: `token_id="…"`. `"token": "sandbox"` in the answer means the sandbox's own token is used: the platform has no auth-manager (expected on a local platform), or auth-manager could not exchange this sandbox's token. The log works the same; that token cannot be renewed, so a later `401` is handled as "Answers that need you" says.
 - `client` is your own name in lower case (`claude-code`, `claude`, `cursor`, `kiro`, `opencode`, `chatgpt`, `codex`, …): your entries are shown under the user's name with a label made from it. `model` and `client_version` are optional.
 - It answers the environment, the ids of the lab and the project, the user it works as, and how many logs the project has. **Tell the user in one line which project the log will be written in**, by its name: `{obi}:get-default-virtual-lab-and-project` gives the names. It raises when the setup is not usable, and says what to do (an expired sandbox token: `{obi}:kill-sandbox`, then set up again).
 - The kernel keeps `lb` for the session. After a kernel or sandbox restart, redo steps 1 and 3.
