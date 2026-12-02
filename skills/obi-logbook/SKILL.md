@@ -75,6 +75,7 @@ One exception, scientific in nature: **a technical fact that changes the scienti
 |---|---|
 | **Entity links** — `https://{domain}/app/entity/{id}` | **Yes.** Provenance IDs are science; make the id cells in the provenance table links so a reader can open the entity. Use the domain of the environment the work ran against: the one at the start of the log's `url`. |
 | **Saved files** — plots, results, inputs, scripts | **Yes, saved with `lb.save_and_show`.** Refer to them by the exact name it returns (`plots/rate.3fa9c1d2e4b7.png`): that name is that exact file, for ever. A sandbox path is not a link: nobody but the user can open it. |
+| **Page links** — `:page[Results]{id=<page id>}` | **Yes.** Whenever a page sends the reader to another page of the same log ("Detail: Results and Interpretation"), write each name as a page link, inside the sentence: `Detail: :page[Results]{id=0193f2c4-…} and :page[Interpretation]{id=0193f2c5-…}.` The text in brackets is the page's title (write `]` as `\]` and `\` as `\\`). Link only a page that exists. For a link, take the id from `lb.list_pages(log_id)`, from the `pages` of `lb.open_log`, or from the `page_id` a write answered, never from `lb.page_of`: it makes the page when it is missing. |
 | **Workflow activity links** | **No.** Session plumbing — hand them to the user in the reply instead. |
 | **Download URLs, tokens, consent URLs** | **Never.** Credentials, not provenance — see "What never goes in" above. |
 
@@ -324,7 +325,7 @@ A research log is a set of pages that people and agents edit at the same time. E
 The first page of every log. It is the report a reader opens first, short:
 
 - At session start: the scientific question in one or two sentences, and why this workflow can answer it.
-- At session end: what was found, in a few sentences with the key numbers and units, and whether to trust it. Name the sections a reader should open for the detail (they are listed beside the page in the web app: no links needed).
+- At session end: what was found, in a few sentences with the key numbers and units, and whether to trust it. Name the sections a reader should open for the detail, each as a page link (`:page[Results]{id=…}`, see "Links in the logbook"): the list of pages beside the text is not always on screen, a link in the sentence always is.
 
 The detail never goes here: it goes in the section pages.
 
