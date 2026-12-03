@@ -1,6 +1,7 @@
 ---
 name: obi-sandbox-auth
-description: Authentication against the OBI (Open Brain Institute) auth-manager API from inside the OBI sandbox: exchanging the short-lived OBI_ACCESS_TOKEN once per session for a persistent token id, minting fresh access tokens from it, and getting offline-access consent before a Neurodamus/CoreNeuron simulation of more than 20 neurons. Use whenever a task touches the OBI sandbox (execute-python, execute-shell), auth-manager endpoints, or a simulation launch; ordering and header format matter, so consult it before calling these endpoints.
+description: >-
+  Authentication against the OBI (Open Brain Institute) auth-manager API from inside the OBI sandbox: exchanging the short-lived OBI_ACCESS_TOKEN once per session for a persistent token id, minting fresh access tokens from it, and getting offline-access consent before a Neurodamus/CoreNeuron simulation of more than 20 neurons. Use whenever a task touches the OBI sandbox (execute-python, execute-shell), auth-manager endpoints, or a simulation launch; ordering and header format matter, so consult it before calling these endpoints.
 license: Apache-2.0
 ---
 
