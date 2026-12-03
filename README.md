@@ -81,7 +81,7 @@ git archive --format=zip -o dist/open-brain-institute.zip HEAD -- \
   ':(glob)skills/*/SKILL.md' ':(glob)skills/*/references/*.md'
 ```
 
-This builds `dist/open-brain-institute.zip` from **committed files at HEAD**. The ZIP contains the portable manifests, license, shared skill guides and references, and the OBI icons from `assets/`. The root `mcp.json` declares the production endpoint with Streamable HTTP. The package uses the repository's plugin name and release version. Keep the version in `plugin.json` in sync with the Claude manifest.
+This builds `dist/open-brain-institute.zip` from **committed files at HEAD**. The ZIP contains the portable manifests, license, shared skill guides and references, and the OBI icon from `assets/`. The root `mcp.json` declares the production endpoint with Streamable HTTP. The package uses the repository's plugin name and release version. Keep the version in `plugin.json` in sync with the Claude manifest.
 
 ### Before directory submission
 
