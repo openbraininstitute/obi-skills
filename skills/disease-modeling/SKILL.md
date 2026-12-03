@@ -178,14 +178,14 @@ Save all analysis code to `{topic_dir}/code/` for reproducibility.
 For each plot, bridge from the OBI sandbox to the Anthropic sandbox using the pattern from [[chat-obi-sandbox-bridge]]:
 
 ```
-# 1. Get signed URL — use the actual topic_dir path
+# 1. Get a fetch link — use the actual topic_dir path
 {obi}:get-sandbox-download-url(path="<TOPIC_DIR>/plots/comparison.png")
-# -> { url: "...", token: "...", curl_command: "..." }
+# -> { download_url: "...", fetch_url: "https://jupyterhub.openbrainplatform.com/...", expires_in_seconds: 300 }
 ```
 
 ```bash
-# 2. bash_tool — pull into Anthropic sandbox
-curl -sS -H "Authorization: Bearer <token>" "<url>" \
+# 2. bash_tool — pull into Anthropic sandbox; write the curl yourself with the full fetch_url
+curl -sS "https://jupyterhub.openbrainplatform.com/<path-and-ticket-from-fetch_url>" \
      -o /mnt/user-data/outputs/comparison.png
 ```
 
