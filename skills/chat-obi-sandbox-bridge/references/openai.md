@@ -80,7 +80,7 @@ client network or permission error.
    substitute the actual URL and local path in this command.
 
    ```bash
-   curl --fail --silent --show-error -X PUT --data-binary @'<local-file>' '<upload_url>'
+   curl --fail --silent --show-error -T '<local-file>' '<upload_url>'
    ```
 
    Quote the URL and local path safely. The server performs the Jupyter
