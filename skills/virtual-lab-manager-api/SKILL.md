@@ -1,6 +1,7 @@
 ---
 name: virtual-lab-manager-api
-description: Virtual labs and projects on the OBI (Open Brain Institute) platform: the workspace all work belongs to and credits are charged against. Covers how the current lab/project is chosen and how to switch, what per-project sandboxes share, running code longer than the ~30 s execute-python/execute-shell timeout as a polled background process, and the REST API for creating projects and transferring credits. Use when the user asks where they are, wants another workspace or a new project, asks about credits or budget, runs long sandbox code, or a tool reports no workspace.
+description: >-
+  Virtual labs and projects on the OBI (Open Brain Institute) platform: the workspace all work belongs to and credits are charged against. Covers how the current lab/project is chosen and how to switch, what per-project sandboxes share, running code longer than the ~30 s execute-python/execute-shell timeout as a polled background process, and the REST API for creating projects and transferring credits. Use when the user asks where they are, wants another workspace or a new project, asks about credits or budget, runs long sandbox code, or a tool reports no workspace.
 license: Apache-2.0
 ---
 
