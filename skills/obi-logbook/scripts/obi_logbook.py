@@ -21,6 +21,7 @@ Functions
     Logs          list_logs, create_log, open_log, url_of
     Text          write, read, edit, page_of, list_pages
     Files         save_and_show, save_file, list_files, fetch_file
+    Entities      find_entities, entity_card
     Topic folder  open_folder, find_folder
 
 What every call guarantees
@@ -52,7 +53,7 @@ import time
 
 import requests
 
-VERSION = "6"
+VERSION = "7"
 
 ENV = os.environ.get("OBI_ENVIRONMENT", "staging")
 _ENTITYCORE = {
@@ -79,6 +80,9 @@ UPLOAD_TRIES = 3
 RETRY_STATUS = {429, 502, 503, 504}
 RETRY_TYPES = {"request-in-progress"}
 TOPIC = re.compile(r"[a-z0-9][a-z0-9.-]{1,62}")
+ENTITY_TYPE = re.compile(r"[a-z][a-z0-9_]{1,62}")
+# The card type the web app's entity picker writes for an EntityCore type; any other type is written as it is.
+CARD_TYPES = {"cell_morphology": "morphology", "electrical_cell_recording": "trace"}
 SECRET = re.compile(r"eyJ[\w-]{20,}\.[\w-]{20,}\.|[Bb]earer\s+[\w.-]{20,}|X-Amz-Signature=")
 PLUMBING = re.compile(
     r"\b(?:HTTP|status(?: code)?|error|answered|returned|responded)\W{1,3}[45]\d\d\b"
@@ -372,9 +376,13 @@ def list_logs(search=None, page_size=20):
     """
     params = {"page_size": max(1, min(int(page_size), 50)), "order_by": "-update_date"}
     if search:
-        words = [re.sub(r"([\\%_])", r"\\\1", word) for word in search.split()]
-        params["name__ilike"] = "%" + "%".join(words) + "%"
+        params["name__ilike"] = _words(search)
     return [_summary(log) for log in call("GET", f"{ENTITYCORE}/research-log", params=params).json()["data"]]
+
+
+def _words(search):
+    """Returns words of a name as an EntityCore name__ilike pattern: the words in order, anything between."""
+    return "%" + "%".join(re.sub(r"([\\%_])", r"\\\1", word) for word in search.split()) + "%"
 
 
 def create_log(name, description):
@@ -849,6 +857,78 @@ def _value(text):
     return '"' + re.sub(r'[\\"]', r"\\\g<0>", text) + '"'
 
 
+def _entity_type(type):
+    """Returns an EntityCore type in its snake_case form ("cell-morphology" gives "cell_morphology")."""
+    type = str(type).strip().lower().replace("-", "_")
+    if not ENTITY_TYPE.fullmatch(type):
+        raise ValueError(f"{type!r} is not an EntityCore type: use one like circuit, cell_morphology, emodel, memodel.")
+    return type
+
+
+def _card(entity):
+    """Returns an EntityCore entity as the fields a session uses, with the card line that links it."""
+    type = entity["type"]
+    name = entity.get("name") or entity["id"]
+    return {"id": entity["id"], "name": name, "type": type,
+            "brain_region": (entity.get("brain_region") or {}).get("name"),
+            "species": ((entity.get("subject") or {}).get("species") or {}).get("name"),
+            "public": entity.get("authorized_public"),
+            "card": f"::entity[{_label(name)}]{{type={CARD_TYPES.get(type, type)} id={entity['id']}}}"}
+
+
+def find_entities(type, search=None, public=None, page_size=10):
+    """Finds entities of the platform (EntityCore) to link in the log, newest first.
+
+    What the web app's "Link entities" picker lists: the public entities and those of the project.
+
+    Args:
+        type: The EntityCore type: circuit, cell_morphology, emodel, memodel, ion_channel_model,
+            electrical_cell_recording, em_cell_mesh, simulation, ... ("cell-morphology" works too).
+        search: Words of the name, in order. "hex0 sub" finds "SSCx hex0 30-cell ... sub-circuit".
+        public: True for public entities only, False for the project's only, None for both.
+        page_size: How many at most, 1 to 50. A value out of that range is brought into it.
+
+    Returns:
+        A list of dicts with id, name, type, brain_region, species, public, and card: the line
+        that links the entity, to send with `write` as it is.
+
+    Raises:
+        ValueError: The type is not an EntityCore type name.
+        LogbookError: EntityCore refused the call (404 for a type it does not have).
+    """
+    type = _entity_type(type)
+    params = {"page_size": max(1, min(int(page_size), 50)), "order_by": "-creation_date"}
+    if search:
+        params["name__ilike"] = _words(search)
+    if public is not None:
+        params["authorized_public"] = "true" if public else "false"
+    rows = call("GET", f"{ENTITYCORE}/{type.replace('_', '-')}", params=params).json()["data"]
+    return [_card(row) for row in rows]
+
+
+def entity_card(entity_id, type=None):
+    """Returns the card line that links one entity, after checking that the user can read it.
+
+    Use it for an entity whose id you have: one the work used or produced.
+
+    Args:
+        entity_id: The EntityCore id.
+        type: Its EntityCore type, when you know it. None asks EntityCore (one more call).
+
+    Returns:
+        The entity as in `find_entities`, with its card.
+
+    Raises:
+        ValueError: The type is not an EntityCore type name.
+        LogbookError: 404 when there is no such entity or the user cannot read it, 422 for an id
+            that is not a UUID.
+    """
+    if type is None:
+        type = call("GET", f"{ENTITYCORE}/entity/{entity_id}").json()["type"]
+    type = _entity_type(type)
+    return _card(call("GET", f"{ENTITYCORE}/{type.replace('_', '-')}/{entity_id}").json())
+
+
 def _files_folder(log_id):
     """Returns the id of the EntityCore folder that holds the files of a log, or None."""
     log = call("GET", f"{ENTITYCORE}/research-log/{log_id}").json()
@@ -969,6 +1049,20 @@ def _selfcheck():
     assert _label("Rate [Hz]\nper cell") == "Rate [Hz\\] per cell"
     assert _src("plots/rate.3fa9c1d2e4b7.png") == "plots/rate.3fa9c1d2e4b7.png"
     assert _src("plots/my rate (a).png") == "<plots/my rate (a).png>"
+    circuit = {"id": "c1", "name": "CA1 [v2]", "type": "circuit", "brain_region": {"name": "CA1"},
+               "subject": {"species": {"name": "Rattus norvegicus"}}, "authorized_public": True}
+    assert _card(circuit) == {"id": "c1", "name": "CA1 [v2]", "type": "circuit", "brain_region": "CA1",
+                              "species": "Rattus norvegicus", "public": True,
+                              "card": "::entity[CA1 [v2\\]]{type=circuit id=c1}"}
+    assert _card({"id": "m1", "name": "", "type": "cell_morphology"})["card"] == "::entity[m1]{type=morphology id=m1}"
+    assert _card({"id": "r1", "name": "r", "type": "electrical_cell_recording"})["card"].endswith("{type=trace id=r1}")
+    assert _entity_type(" Cell-Morphology ") == "cell_morphology" and _words("hex0 a_b") == "%hex0%a\\_b%"
+    for bad in ("../circuit", "circuit/x", ""):
+        try:
+            _entity_type(bad)
+        except ValueError:
+            continue
+        raise AssertionError(f"type {bad!r} accepted")
     assert _value("code/fit.py") == "code/fit.py" and _value('My "data".csv') == '"My \\"data\\".csv"'
     topic = HOME / "hcn-block"
     assert _in_folder(topic, "plots/a.png") == _in_folder(topic, "hcn-block/plots/a.png") == (topic / "plots/a.png").resolve()

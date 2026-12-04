@@ -46,7 +46,7 @@ The logbook is written for a neuroscientist reading it six months later, not for
 | **Results** | The actual numbers with units (firing rates in Hz, latencies in ms, voltages in mV, feature values), plus the figures produced and what each one shows |
 | **Interpretation** | What the result means for the question — including when it *contradicts* the hypothesis |
 | **Caveats & limitations** | Small N, unvalidated parameter, arbitrary choice, known model limitation, approximation taken |
-| **Provenance IDs** | EntityCore IDs of the entities used and produced, in a compact table — these are scientific provenance, not plumbing |
+| **Provenance** | The entities used and produced, each linked as an entity card (see "Linking an entity") — scientific provenance, not plumbing |
 | **Next steps** | What the result suggests trying next |
 
 ### What never goes in
@@ -73,11 +73,22 @@ One exception, scientific in nature: **a technical fact that changes the scienti
 
 | | In the logbook? |
 |---|---|
-| **Entity links** — `https://{domain}/app/entity/{id}` | **Yes.** Provenance IDs are science; make the id cells in the provenance table links so a reader can open the entity. Use the domain of the environment the work ran against: the one at the start of the log's `url`. |
+| **Entity cards** — `::entity[nbS1-HEX0]{type=circuit id=<uuid>}` | **Yes: this is how an entity is linked.** Each entity the work used or produced gets its own card, on a line of its own; see "Linking an entity". |
+| **Entity links** — `https://{domain}/app/entity/{id}` | **Only inside a table cell**, where a card cannot go (the `Runs` table). Use the domain of the environment the work ran against: the one at the start of the log's `url`. |
 | **Saved files** — plots, results, inputs, scripts | **Yes, saved with `lb.save_and_show`.** Refer to them by the exact name it returns (`plots/rate.3fa9c1d2e4b7.png`): that name is that exact file, for ever. A sandbox path is not a link: nobody but the user can open it. |
 | **Page links** — `:page[Results]{id=<page id>}` | **Yes.** Whenever a page sends the reader to another page of the same log ("Detail: Results and Interpretation"), write each name as a page link, inside the sentence: `Detail: :page[Results]{id=0193f2c4-…} and :page[Interpretation]{id=0193f2c5-…}.` The text in brackets is the page's title (write `]` as `\]` and `\` as `\\`). Link only a page that exists. For a link, take the id from `lb.list_pages(log_id)`, from the `pages` of `lb.open_log`, or from the `page_id` a write answered, never from `lb.page_of`: it makes the page when it is missing. |
 | **Workflow activity links** | **No.** Session plumbing — hand them to the user in the reply instead. |
 | **Download URLs, tokens, consent URLs** | **Never.** Credentials, not provenance — see "What never goes in" above. |
+
+### Linking an entity
+
+Linking an entity adds its card to a page, exactly as a person does with "Link entities" in the web app: the card shows the entity's type, name, brain region, species and picture, opens its details, and offers "View in 3D" where the web app has a viewer. It reads all of that from EntityCore, so the card stays right when the entity changes.
+
+- **You have the id** (an entity the work used or produced): `lb.entity_card(entity_id)` (add `type="circuit"` when you know it: one call less).
+- **You have a name or a kind** ("the hex0 circuit", "a rat L5 morphology"): `lb.find_entities(type, search="hex0")`. `type` is the EntityCore type (`circuit`, `cell_morphology`, `emodel`, `memodel`, `ion_channel_model`, `electrical_cell_recording`, `em_cell_mesh`, `simulation`, …). It lists the public entities and those of the project, as the web app's picker does; `public=True` or `public=False` keeps one of the two. More than one fits → ask the user which, by name, brain region and species.
+- Both answer `id`, `name`, `type`, `brain_region`, `species`, `public` and `card`. Write `card` as it is, one per line, with any text around it: `lb.write(log_id, "Circuit used:\n\n" + c["card"], section="Inputs & Provenance")`. Several cards of one moment go in one write.
+- **Never write the `::entity[...]` line by hand.** The type in it is the one the web app uses (`morphology` for `cell_morphology`, `trace` for `electrical_cell_recording`), and `entity_card` checks the user can read the entity first. A wrong type or id draws a card that says "Not found".
+- `404` from `entity_card`: no such entity, or the user cannot read it (another project). `422`: the id is not a UUID. Say so to the user; never link it anyway.
 
 ## Calling the research log
 
@@ -99,7 +110,7 @@ lb = importlib.reload(lb)
 print(lb.VERSION)
 ```
 
-It prints `6` → go to step 3. `ModuleNotFoundError`, or another version → step 2. `invalidate_caches` makes Python look at the folder again, so a client installed after a failed import is found in the same kernel. The reload reads the file again, so a kernel that kept an older copy in memory does not hide a missing or old file.
+It prints `7` → go to step 3. `ModuleNotFoundError`, or another version → step 2. `invalidate_caches` makes Python look at the folder again, so a client installed after a failed import is found in the same kernel. The reload reads the file again, so a kernel that kept an older copy in memory does not hide a missing or old file.
 
 **2. Install the client** (only when step 1 failed; the home is kept, so this is once per user, not per session). Use the first way that works, and go to the next one at once when a way fails:
 
@@ -118,7 +129,7 @@ It prints `6` → go to step 3. `ModuleNotFoundError`, or another version → st
   A 404 means the client of this skill is not published yet (a skill used from a branch, before its merge): go to 2b. A different SHA-256 means the published client is another version than your skill: never use it, go to 2b. Never skip the check: this code runs as the user.
 - **2b. Upload it from your side.** `{obi}:execute-shell(command="mkdir -p /home/jovyan/obi-tools")`, then `{obi}:get-sandbox-upload-url(path="/home/jovyan/obi-tools/obi_logbook.py")`, then from your shell: `curl -X PUT --data-binary @<this skill's folder>/scripts/obi_logbook.py "<upload_url>"`. The bytes do not pass through you. A refused connection (your shell may not reach that address) → 2c.
 - **2c. Write it yourself.** Read `scripts/obi_logbook.py` and write it with `{obi}:execute-python` in parts of about 300 lines, exactly as they are: the first part with `pathlib.Path("/home/jovyan/obi-tools/obi_logbook.py").write_text(part)`, the next ones appended (`open(path, "a").write(part)`). Use a raw string for each part so backslashes stay as they are.
-- **Prove the copy**, whatever the way: `{obi}:execute-shell(command="python /home/jovyan/obi-tools/obi_logbook.py")` must print `obi_logbook 6 self-check ok`. Anything else → the copy is damaged: install again. Then redo step 1.
+- **Prove the copy**, whatever the way: `{obi}:execute-shell(command="python /home/jovyan/obi-tools/obi_logbook.py")` must print `obi_logbook 7 self-check ok`. Anything else → the copy is damaged: install again. Then redo step 1.
 - **No way worked** → tell the user before any scientific work, with what failed. Never write the log another way (no hand-made HTTP calls, no other tool), and never do the work first to log it later.
 
 **3. Configure it:**
@@ -151,6 +162,8 @@ All of `lb`. Ids are UUIDs, as the functions answer them.
 | `lb.list_files(log_id)` | The files saved to the log, a colleague's too | each: `name`, `local_name`, `size`, `last_modified`, `newest`, `in_folder` |
 | `lb.fetch_file(log_id, name, path=None, overwrite=False)` | Copies a saved file into the topic directory | `name`, `path`, `size`, `already_there` |
 | `lb.open_folder(log_id, topic=None, adopt=False)` | The topic directory alone (`open_log` calls it) | the folder |
+| `lb.find_entities(type, search=None, public=None, page_size=10)` | Entities of the platform to link, newest first: the public ones and the project's | each: `id`, `name`, `type`, `brain_region`, `species`, `public`, `card` |
+| `lb.entity_card(entity_id, type=None)` | One entity to link, checked readable | the same fields, with `card` |
 
 The `ops` of `lb.edit`:
 
@@ -178,7 +191,7 @@ So you do not do these yourself, and do not work around them:
 - **It keeps to the log's folder and project**: it saves and fetches only inside the topic directory, never the manifest, and refuses a log of another project.
 - **It never overwrites your work**: a fetch onto a file with other content is refused unless you pass `overwrite=True`.
 
-For reference only, the calls it makes: EntityCore `GET`/`POST /api/entitycore/research-log` (the logs), `…/research-log/{id}/assets/{folder}/list` and `/download` (the files); logbook service `GET /api/logbook/v1/research/{id}` and `POST …/page` (the pages), `GET`/`POST /api/logbook/v1/page/{id}/content` (the blocks), `POST /api/logbook/v1/research/{id}/upload` then a presigned `PUT` (a file). Headers: `Authorization`, `virtual-lab-id`, `project-id`, `x-request-origin`, and `idempotency-key` on every logbook `POST`.
+For reference only, the calls it makes: EntityCore `GET`/`POST /api/entitycore/research-log` (the logs), `…/research-log/{id}/assets/{folder}/list` and `/download` (the files), `GET /api/entitycore/entity/{id}` and `GET /api/entitycore/{type}` (the entities to link); logbook service `GET /api/logbook/v1/research/{id}` and `POST …/page` (the pages), `GET`/`POST /api/logbook/v1/page/{id}/content` (the blocks), `POST /api/logbook/v1/research/{id}/upload` then a presigned `PUT` (a file). Headers: `Authorization`, `virtual-lab-id`, `project-id`, `x-request-origin`, and `idempotency-key` on every logbook `POST`.
 
 ---
 
@@ -262,9 +275,10 @@ Add as you go. **Never reconstruct the logbook at the end of the session** — b
 | Session start | The scientific question / objective |
 | A scientific choice is made | What was chosen, and the reason it was chosen over alternatives |
 | A parameter is set or changed | Value, units, scope, and citation — before running anything with it |
+| An entity is chosen as input | Its card ("Linking an entity"), and why it was chosen |
 | An input is prepared | Save it if it matters to the user (a recording, a modified circuit, a parameter table), then say what it is |
 | A run is launched | What is being run, under what protocol, and what it is expected to show |
-| A run finishes | The numbers that came out, with units; save the result files that matter and the script that produced them |
+| A run finishes | The numbers that came out, with units; save the result files that matter and the script that produced them; the card of each entity it registered |
 | A figure is produced | Save it, then one line on what it shows |
 | Interpretation forms | What the result means, including surprises and negative results |
 | Session end | Results summary, caveats, next steps, and that the work is complete |
@@ -280,9 +294,10 @@ Follow this list in order. A step is done only when its call answered without an
 3. **Open it.** `lb.open_log(log_id)` (with `topic=` when `folder` is `None`). Keep `log_id` and `folder` for the whole session. Look at `pages`: the sections already written, by you earlier or by a colleague.
 4. **Write the objective first**, before any work. On a new log: the question in one or two sentences on the main page (`lb.write(log_id, "…")`), then the fuller version (the question, and why this workflow can answer it) with `section="Objective"`. On a resumed log both are there already: write nothing here.
 5. **At every moment of the table above**, one `lb.write(log_id, markdown, section="<section of the Structure below>")`. It needs no read first, and makes the section's page the first time.
-6. **A plot, result, input or script that matters**, once the run that writes it has finished: `lb.save_and_show(log_id, path, caption, section)` (a figure or a result file under `Results`, an input under `Inputs & Provenance`, a script under `Outputs`). That entry is the record of the file: do not also list it by hand.
-7. **Changing or removing earlier text**: the page id is `lb.page_of(log_id, "<section>")` (or the `page_id` a write answered). `lb.read(page_id, width=80)` to find the block, `lb.read(page_id, start=<its index>, limit=1)` for its whole text and `rev`, then one `lb.edit(page_id, ops)` with `replace` (the whole block with the words changed) or `delete`. A table is one block: to change one row, read that block whole and replace it. Never rewrite a page to change a line.
-8. **Session end**: the last entries, then the report on the main page (see "The main page"): `lb.write(log_id, "…")` adds it after the question, which stays. Then give the user the `url` of the log.
+6. **An entity used or produced** (a circuit chosen, a model registered): its card, from `lb.entity_card` or `lb.find_entities`, under `Inputs & Provenance` (used) or `Runs` (produced). See "Linking an entity".
+7. **A plot, result, input or script that matters**, once the run that writes it has finished: `lb.save_and_show(log_id, path, caption, section)` (a figure or a result file under `Results`, an input under `Inputs & Provenance`, a script under `Outputs`). That entry is the record of the file: do not also list it by hand.
+8. **Changing or removing earlier text**: the page id is `lb.page_of(log_id, "<section>")` (or the `page_id` a write answered). `lb.read(page_id, width=80)` to find the block, `lb.read(page_id, start=<its index>, limit=1)` for its whole text and `rev`, then one `lb.edit(page_id, ops)` with `replace` (the whole block with the words changed) or `delete`. A table is one block: to change one row, read that block whole and replace it. Never rewrite a page to change a line.
+9. **Session end**: the last entries, then the report on the main page (see "The main page"): `lb.write(log_id, "…")` adds it after the question, which stays. Then give the user the `url` of the log.
 
 **Every session ends with the `url` of the log in your last message**, a short follow-up session too: the user opens the log from there.
 
@@ -341,10 +356,11 @@ The shape: each `##` line below is a section page's title, and what follows it i
 <The scientific question, and why this workflow can answer it.>
 
 ## Inputs & Provenance
-| Entity | Name | Key properties | EntityCore ID |
-|---|---|---|---|
-| <circuit / morphology / e-model / recording / mesh> | <name> | <region, species, scale…> | [`<uuid>`](https://<domain>/app/entity/<uuid>) |
+<One card per entity used, from `lb.entity_card` or `lb.find_entities`: the card shows its type, name, region and species.>
 
+::entity[<name>]{type=<type> id=<uuid>}
+
+<Key properties the card does not show (scale, cell types, version), when they matter.>
 Why these: <rationale for the selection over alternatives>
 
 ## Parameters
@@ -360,6 +376,8 @@ Why these: <rationale for the selection over alternatives>
 | Condition | What it tests | Result entity ID |
 |---|---|---|
 | <condition> | <what it tests> | [`<uuid>`](https://<domain>/app/entity/<uuid>) |
+
+<Then one card per entity a run produced that a reader will open.>
 
 ## Results
 <Numbers with units. Each figure is one `lb.save_and_show` entry, its caption saying what it shows; no extra line that names or points to it.>
