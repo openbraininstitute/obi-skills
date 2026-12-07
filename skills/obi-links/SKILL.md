@@ -150,7 +150,7 @@ https://{domain}/app/virtual-lab/{vlab_id}/{project_id}/workflows?tactivity={act
 | `extract` | `efeature_extraction_campaign` | E-feature extraction (`EModelEFeatureExtractionScanConfig`) |
 | `optimize` | `emodel_optimization_campaign` | E-model optimization |
 | `validate` | `emodel_validation_campaign` | E-model validation |
-| `process` | `circuit_simplification_campaign` | Circuit simplification campaign |
+| `process` | `circuit_simplification_campaign` | Circuit simplification campaign *(feature-flagged)* |
 | `process` | `skeletonization_campaign` | EM mesh skeletonization campaign |
 
 Types that exist in the frontend's catalogue but whose workflows are currently disabled — `me_model_circuit`, `paired_neuron_circuit`, `small_micro_circuit`, `micro_circuit`, `metabolism`, `ngv_unit`, `ngv_circuit`, `brain_region`, `brain_system`, `whole_brain` — have no jobs to list; don't build links to them.
