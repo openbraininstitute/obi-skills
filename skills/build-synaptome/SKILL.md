@@ -1,6 +1,6 @@
 ---
 name: build-synaptome
-description: Guide for building a single-neuron synaptome — placing synaptic models onto the morphology of an existing ME-model — via the obi-one and EntityCore REST APIs. The synaptome is registered as a Circuit (single-cell, NEURON target) that can then be simulated. Use when the user wants to place afferent synapses on an ME-model, build a single-neuron synaptome, or prepare a synaptome for single-neuron-with-synapses simulation.
+description: Guide for building a single-neuron synaptome — placing synaptic models onto the morphology of an existing ME-model, or adding them to an existing synaptome — via the obi-one and EntityCore REST APIs. The synaptome is registered as a Circuit (single-cell, NEURON target) that can then be simulated. Use when the user wants to place afferent synapses on an ME-model, add synapses to an existing synaptome, build a single-neuron synaptome, or prepare a synaptome for single-neuron-with-synapses simulation.
 license: Apache-2.0
 ---
 
@@ -15,7 +15,7 @@ license: Apache-2.0
 
 ## Overview
 
-A synaptome is a **single postsynaptic ME-model with afferent synapses placed on its morphology**. Building one takes an existing ME-model (morphology + e-model) and attaches one or more *synapse groups* — each group is a synaptic physiology model placed at locations chosen by a placement strategy. The output is registered as a single-cell **Circuit** (`target_simulator = NEURON`) that is ready for single-neuron-with-synapses simulation.
+A synaptome is a **single postsynaptic ME-model with afferent synapses placed on its morphology**. Building one takes an existing ME-model (morphology + e-model), or an existing synaptome, and attaches one or more *synapse groups* — each group is a synaptic physiology model placed at locations chosen by a placement strategy. With a synaptome as input, its existing synapses are kept unchanged and the new groups are added to them. The output is registered as a single-cell **Circuit** (`target_simulator = NEURON`) that is ready for single-neuron-with-synapses simulation.
 
 This is a launch-system-backed task. The flow is the standard obi-one scan → estimate → launch pattern (see [[parameter-scan]] for the shared mechanics):
 
@@ -27,7 +27,7 @@ This is a launch-system-backed task. The flow is the standard obi-one scan → e
 ## Entity Model
 
 ```
-MEModel (postsynaptic)   ← input, from EntityCore
+MEModel or synaptome Circuit (postsynaptic)   ← input, from EntityCore
     │
     ▼
 circuit_single_build__campaign (task-config)      ← parent, grid-scan parameters
@@ -41,7 +41,7 @@ on launch → task-activity (circuit_single_build__execution)
          → Circuit (single-cell synaptome, target_simulator = NEURON)   ← output
 ```
 
-> **Note the task type is `circuit_single_build`, not `build_synaptome`.** The scan-config class is `MEModelSynapticModelPlacementScanConfig`; the frontend labels this workflow "ME-model Synapse Placement" / "Build synaptome" under the **Build** activity.
+> **Note the task type is `circuit_single_build`, not `build_synaptome`.** The scan-config class is `MEModelSynapticModelPlacementScanConfig` (form name "Synapse Placement"); the frontend labels this workflow "Synaptome" under the **Build** activity.
 
 ## Authentication (all requests)
 
@@ -55,13 +55,28 @@ Base URLs:
 - Staging: `https://staging.cell-a.openbraininstitute.org`
 - Production: `https://cell-a.openbraininstitute.org`
 
-## Pre-requisite: Find the Postsynaptic ME-model
+## Pre-requisite: Find the Postsynaptic ME-model or Synaptome
+
+The input is either an ME-model or an existing synaptome.
+
+**ME-model:**
 
 ```
-GET /api/entitycore/memodel?project_id=<project-id>
+GET /api/entitycore/memodel?authorized_project_id=<project-id>
 ```
 
 An ME-model bundles a morphology and an e-model (`morphology_id`, `emodel_id`). Its morphology must have a `subject` — the build fails to register the Circuit without one.
+
+**Synaptome** (a single-neuron Circuit, for example one built here earlier, or a cell extracted from a circuit with its synapses):
+
+```
+GET /api/entitycore/circuit?authorized_project_id=<project-id>&scale=single
+```
+
+- It must be complete: an e-model on the neuron and synaptic physiology (e.g. `conductance`, `delay`) on its existing synapses. A synaptome with anatomy only fails at registration; add its physiology first, for example with [[synapse-parameterization]].
+- It must have a `subject` and a `brain_region`.
+- Add at least one synapse group.
+- Group names must not clash with populations already in the synaptome: a group `<name>` creates the populations `<name>_sources` and `<name>_sources__<target>__chemical`. Use new group names when building on a synaptome built here before.
 
 ## Step 1: Generate the Campaign
 
@@ -145,10 +160,12 @@ GET /api/entitycore/task-config?task_config_type=circuit_single_build__config&ta
 On success, the task registers a **Circuit** (single-cell synaptome). Find it via the execution activity's generated entity, or:
 
 ```
-GET /api/entitycore/circuit?project_id=<project-id>
+GET /api/entitycore/circuit?authorized_project_id=<project-id>
 ```
 
 The synaptome Circuit has `has_electrical_cell_models = true`, `number_neurons = 1` (plus virtual presynaptic neurons), and `target_simulator = NEURON`.
+
+With a synaptome as input, the new Circuit is registered as a child of it (derivation type `circuit_rewiring`), with the input's build category, subject and brain region. The input synaptome is not changed.
 
 ## Field Reference
 
@@ -156,7 +173,9 @@ The synaptome Circuit has `has_electrical_cell_models = true`, `number_neurons =
 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
-| `me_model` | `MEModelFromID` | ✓ | Postsynaptic ME-model providing the morphology + e-model |
+| `me_model` | `MEModelFromID` or `MEModelWithSynapsesCircuitFromID` | ✓ | Postsynaptic ME-model, or existing synaptome, providing the morphology + e-model. Always set `type`: without it the input is read as an ME-model. |
+
+For a synaptome input, use `{ "type": "MEModelWithSynapsesCircuitFromID", "id_str": "<synaptome-circuit-uuid>" }`. The field keeps the name `me_model` in both cases.
 
 ### SynapticModelPlacer (each entry in `synapse_groups`)
 
