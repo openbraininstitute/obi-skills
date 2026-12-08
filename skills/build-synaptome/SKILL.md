@@ -62,7 +62,7 @@ The input is either an ME-model or an existing synaptome.
 **ME-model:**
 
 ```
-GET /api/entitycore/memodel?project_id=<project-id>
+GET /api/entitycore/memodel?authorized_project_id=<project-id>
 ```
 
 An ME-model bundles a morphology and an e-model (`morphology_id`, `emodel_id`). Its morphology must have a `subject` — the build fails to register the Circuit without one.
@@ -70,7 +70,7 @@ An ME-model bundles a morphology and an e-model (`morphology_id`, `emodel_id`). 
 **Synaptome** (a single-neuron Circuit, for example one built here earlier, or a cell extracted from a circuit with its synapses):
 
 ```
-GET /api/entitycore/circuit?project_id=<project-id>&scale=single
+GET /api/entitycore/circuit?authorized_project_id=<project-id>&scale=single
 ```
 
 - It must be complete: an e-model on the neuron and synaptic physiology (e.g. `conductance`, `delay`) on its existing synapses. A synaptome with anatomy only fails at registration; add its physiology first, for example with [[synapse-parameterization]].
@@ -160,7 +160,7 @@ GET /api/entitycore/task-config?task_config_type=circuit_single_build__config&ta
 On success, the task registers a **Circuit** (single-cell synaptome). Find it via the execution activity's generated entity, or:
 
 ```
-GET /api/entitycore/circuit?project_id=<project-id>
+GET /api/entitycore/circuit?authorized_project_id=<project-id>
 ```
 
 The synaptome Circuit has `has_electrical_cell_models = true`, `number_neurons = 1` (plus virtual presynaptic neurons), and `target_simulator = NEURON`.
