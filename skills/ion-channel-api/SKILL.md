@@ -208,42 +208,48 @@ GET /api/entitycore/task-config?task_config_type=ion_channel_modeling__config&ta
 
 ### Step 3: Run Each Config
 
-The fit runs in the small-scale simulator, one request per child config:
+The fit runs on the obi-one launch system, one request per child config. This is the path the platform's build workflow uses:
 
-**Endpoint:** `POST /api/small-scale-simulator/ion-channel/build/run`
+**Endpoint:** `POST /api/obi-one/declared/task/launch`
 
 **Request body:**
 
 ```json
 {
+  "task_type": "ion_channel_fitting",
   "config_id": "<child-config-uuid>"
 }
 ```
 
-**Response (202):**
+**Response:**
 
 ```json
 {
-  "job_id": "<job-uuid>",
-  "execution_id": "<task-activity-uuid>"
+  "task_type": "ion_channel_fitting",
+  "config_id": "<child-config-uuid>",
+  "activity_id": "<task-activity-uuid>",
+  "job_id": "<job-uuid>"
 }
 ```
 
-Each request reserves the credits for one fit. `execution_id` is the `ion_channel_modeling__execution` task-activity of the fit.
+Each request reserves the credits for one fit. `activity_id` is the `ion_channel_modeling__execution` task-activity of the fit.
 
-Ion channel fitting is also registered with the obi-one launch system (`ion_channel_fitting`), but the platform runs fits through the small-scale simulator. Do not launch the same config through both, as that fits it twice.
+The small-scale simulator also has an ion channel build endpoint (`/api/small-scale-simulator/ion-channel/build/run`), but it pins older obi-one and ion-channel-builder versions without HCN support, and the platform does not use it. Do not launch the same config through both, as that fits it twice.
 
 ### Step 4: Monitor
 
 ```
-GET /api/entitycore/task-activity/<execution-id>
+GET /api/entitycore/task-activity/<activity-id>
 ```
 
-`status` goes `pending` → `running` → `done` or `error`. When it is `done`, `generated` holds the `IonChannelModel`. The queue status of the job is also available:
+`status` goes `pending` → `running` → `done` or `error`. When it is `done`, `generated` holds the `IonChannelModel`. The job status and logs are also available:
 
 ```
-GET /api/small-scale-simulator/ion-channel/build/jobs/<job-id>
+GET /api/obi-one/declared/task/<job-id>
+GET /api/obi-one/declared/task/<job-id>/stream
 ```
+
+When a fit fails, the reason is in the job logs, as `Ion channel modeling failed: <reason>`.
 
 ### Output: IonChannelModel Entity
 
@@ -420,7 +426,7 @@ GET /api/obi-one/declared/task/<job-id>/stream
 | Entity types | Generic (task-config) | Legacy (Simulation) | Generic (task-config) |
 | Campaign entity | `task-config` (type: `ion_channel_modeling__campaign`) | `SimulationCampaign` | `task-config` (type: `skeletonization__campaign`) |
 | Child config | `task-config` (type: `ion_channel_modeling__config`) | `Simulation` | `task-config` (type: `skeletonization__config`) |
-| Launch via | `/api/small-scale-simulator/ion-channel/build/run` | `/declared/task/launch` with `ion_channel_model_simulation_execution` | `/declared/task/launch` with `morphology_skeletonization` |
+| Launch via | `/declared/task/launch` with `ion_channel_fitting` | `/declared/task/launch` with `ion_channel_model_simulation_execution` | `/declared/task/launch` with `morphology_skeletonization` |
 | Config ID for launch | task-config child ID | Simulation entity ID | task-config child ID |
 
 ## Ion Channel Model Fields (EntityCore)
