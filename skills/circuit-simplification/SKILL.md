@@ -66,6 +66,20 @@ GET /api/entitycore/circuit?authorized_project_id=<project-id>
 
 Simplification works on **biophysical** neurons: pick a circuit with `has_morphologies` and `has_electrical_cell_models`. A point-neuron circuit (e.g. one that is already simplified) has nothing to simplify. Virtual populations (e.g. thalamic inputs) are kept as they are.
 
+### Check the morphologies before NeuronReduce or NEAT
+
+`NeuronReduceAlgorithm` and `NeatReductionAlgorithm` read one morphology file per cell (SWC, ASC or H5) from the population's `morphologies_dir`. Many circuits on the platform keep their morphologies only in a merged HDF5 file (`alternate_morphologies` → `h5v1`) and leave `morphologies_dir` empty. On those, both algorithms fail at launch, after the estimate. The other algorithms work with either layout.
+
+Read the parent's `circuit_config.json` without staging the circuit:
+
+```
+GET /api/entitycore/circuit/<parent-circuit-uuid>
+    → the asset with label "sonata_circuit"
+GET /api/entitycore/circuit/<parent-circuit-uuid>/assets/<asset-id>/download?asset_path=circuit_config.json
+```
+
+For each biophysical node population, `networks.nodes[].populations.<name>.morphologies_dir`, or `components.morphologies_dir` when the population has none, must be a non-empty path. If it is empty, don't offer NeuronReduce or NEAT for this circuit.
+
 ## Choosing the Algorithm
 
 The `algorithm` block selects the model. Its `type` is the block name in the first column.
@@ -88,6 +102,7 @@ Tell the user what each choice keeps and loses:
 - **Point-neuron models are AMPA-only:** the NMDA component of excitatory synapses (about 40% of excitatory charge at rest) is not represented.
 - **Point-neuron models have no morphology:** no dendritic filtering, no synapse locations.
 - `SingleCompartmentAlgorithm` keeps the most biophysics and is the most expensive: fitting the filters runs NEURON simulations of the detailed cells.
+- `NeuronReduceAlgorithm` and `NeatReductionAlgorithm` need the morphologies as individual files: check the parent first (see above).
 
 ### SingleCompartmentAlgorithm options
 
@@ -121,34 +136,19 @@ The other algorithms take no options.
 }
 ```
 
-Single-compartment simplification of only the layer-5 excitatory cells, sweeping the filter poles:
+Single-compartment simplification of the whole circuit, sweeping the filter poles:
 
 ```json
 {
   "type": "CircuitSimplificationScanConfig",
   "info": {
     "type": "Info",
-    "campaign_name": "L5 exc single compartment",
-    "campaign_description": "Single-compartment L5 excitatory cells"
+    "campaign_name": "Single compartment",
+    "campaign_description": "Single-compartment cells with 1- and 2-pole dendritic filters"
   },
   "initialize": {
     "type": "CircuitSimplificationScanConfig.Initialize",
-    "circuit": { "type": "CircuitFromID", "id_str": "<parent-circuit-uuid>" },
-    "target_neuron_set": {
-      "type": "BiophysicalNeuronSetReference",
-      "block_dict_name": "neuron_sets",
-      "block_name": "l5_exc"
-    }
-  },
-  "neuron_sets": {
-    "l5_exc": {
-      "type": "BiophysicalPopulationPropertyNeuronSet",
-      "population": "<biophysical-node-population>",
-      "property_filter": {
-        "type": "NeuronPropertyFilter",
-        "filter_dict": { "layer": ["5"], "synapse_class": ["EXC"] }
-      }
-    }
+    "circuit": { "type": "CircuitFromID", "id_str": "<parent-circuit-uuid>" }
   },
   "algorithm": {
     "type": "SingleCompartmentAlgorithm",
@@ -159,9 +159,36 @@ Single-compartment simplification of only the layer-5 excitatory cells, sweeping
 }
 ```
 
+- A list in `filter_poles` generates one config per value, each registering its own circuit. So does a list of circuits in `initialize.circuit`; with both, every combination gets a config. See [[parameter-scan]].
 - Without `target_neuron_set`, every biophysical neuron is simplified.
-- Only `SingleCompartmentAlgorithm` accepts a `target_neuron_set`; with any other algorithm the config is rejected.
-- A list in `filter_poles` generates one config per value, each registering its own circuit. See [[parameter-scan]].
+
+### Simplifying only some neurons
+
+Only `SingleCompartmentAlgorithm` accepts a `target_neuron_set`; with any other algorithm the config is rejected. Add the set to `initialize` and define it in `neuron_sets`, e.g. the layer-5 excitatory cells:
+
+```json
+"initialize": {
+  "type": "CircuitSimplificationScanConfig.Initialize",
+  "circuit": { "type": "CircuitFromID", "id_str": "<parent-circuit-uuid>" },
+  "target_neuron_set": {
+    "type": "BiophysicalNeuronSetReference",
+    "block_dict_name": "neuron_sets",
+    "block_name": "l5_exc"
+  }
+},
+"neuron_sets": {
+  "l5_exc": {
+    "type": "BiophysicalPopulationPropertyNeuronSet",
+    "population": "<biophysical-node-population>",
+    "property_filter": {
+      "type": "NeuronPropertyFilter",
+      "filter_dict": { "layer": ["5"], "synapse_class": ["EXC"] }
+    }
+  }
+}
+```
+
+> **Broken in sonata-simplify 0.4.1 and earlier:** a target set that selects only part of a population fails at launch, after the estimate, with `ValueError: zip() argument 2 is longer than argument 1`. Tell the user before launching one. Offer to simplify the whole circuit instead or, if the other neurons aren't needed, to extract the cells with [[circuit-extraction]] and simplify the extracted circuit.
 
 ### Response
 
@@ -191,12 +218,21 @@ A target neuron set that selects no neuron fails here ("target neuron set resolv
 
 `POST /api/obi-one/declared/task/launch` with `{ "task_type": "circuit_simplification", "config_id": "<child-config-uuid>" }` → `{ task_type, config_id, activity_id, job_id }`.
 
+Do the token exchange of [[obi-sandbox-auth]] before the first launch of the session. The launch system refreshes the user's token from the one that exchange stores; if the stored one is stale, the launch returns `500 "Failed to submit task job"`, which doesn't say why. Exchange the token and launch again.
+
 ## Step 5: Monitor and Collect
 
 - **Poll:** `GET /api/obi-one/declared/task/<job-id>`
 - **Stream:** `GET /api/obi-one/declared/task/<job-id>/stream`
 
 On success a new **Circuit** is registered and listed in the execution activity's `generated` entities (`GET /api/entitycore/task-activity/<activity-id>`). It is named `<parent name>__<campaign name, spaces as dashes>__<algorithm>`, with the export model appended for NEST and Brian2 (e.g. `…__lif_nest_nest_iaf_psc_alpha`). Its `target_simulator` says which simulator runs it, and its description records the algorithm and the software versions used.
+
+On failure the job's `status` is `error`. Near the end of its `logs.stream`, an `ERROR` message "Task execution failed: …" holds the task's stderr, traceback included. Known causes:
+
+| Error in the logs | Cause |
+|---|---|
+| `zip() argument 2 is longer than argument 1` | A target neuron set that selects part of a population (see "Simplifying only some neurons") |
+| `biophysical_neuron_models_dir / morphologies_dir not set` | NeuronReduce or NEAT on a circuit whose morphologies are only in an HDF5 file (see "Check the morphologies before NeuronReduce or NEAT") |
 
 ## Simulating the Result
 
