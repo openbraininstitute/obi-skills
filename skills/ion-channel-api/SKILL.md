@@ -1,6 +1,6 @@
 ---
 name: ion-channel-api
-description: Guide for building ion channel models from recordings and running ion channel model simulations via the obi-one and EntityCore REST APIs. Use when the user wants to fit ion channel models from electrophysiology traces, simulate ion channel models, or manage ion channel entities.
+description: Guide for building ion channel models from recordings and running ion channel model simulations via the obi-one and EntityCore REST APIs. Covers depolarization-activated channels (Hodgkin-Huxley, e.g. Kv) and hyperpolarization-activated channels (HCN). Use when the user wants to fit ion channel models from electrophysiology traces, simulate ion channel models, or manage ion channel entities.
 license: Apache-2.0
 ---
 
@@ -71,7 +71,7 @@ ion_channel_modeling__execution (task-activity) → IonChannelModel (output) —
 GET /api/entitycore/ion-channel-recording?project_id=<project-id>
 ```
 
-Each recording has metadata including `temperature`, `ljp` (liquid junction potential), `brain_region`, and `subject`.
+Each recording has metadata including `ion_channel`, `temperature`, `ljp` (liquid junction potential), `brain_region`, and `subject`. `ion_channel.name` decides which model type fits it (see Model Types).
 
 ### Step 1: Generate the Fitting Campaign
 
@@ -93,7 +93,10 @@ Each recording has metadata including `temperature`, `ljp` (liquid junction pote
       {"type": "IonChannelRecordingFromID", "id_str": "<ion-channel-recording-uuid>"},
       {"type": "IonChannelRecordingFromID", "id_str": "<another-recording-uuid>"}
     ],
-    "ion_channel_name": "Kv1_custom"
+    "model_properties": {
+      "type": "IonChannelModelProperties",
+      "ion_channel_name": "Kv1_custom"
+    }
   },
   "model_type": {
     "type": "HodgkinHuxleyIonChannelModel",
@@ -107,35 +110,85 @@ Each recording has metadata including `temperature`, `ljp` (liquid junction pote
 }
 ```
 
+For an HCN channel, only `model_type` changes:
+
+```json
+"model_type": {
+  "type": "HyperpolarizationActivatedIonChannelModel",
+  "minf_eq": "sig_fit_minf",
+  "mtau_eq": "bell_fit_mtau",
+  "m_power": 1,
+  "reversal_potential": -30.0
+}
+```
+
 ### Recordings
 
-`recordings` is a list, and all of them are fitted together into one model. They must share a temperature: generation rejects recordings at different temperatures (or with a missing temperature) with a 422, before anything is registered.
+`recordings` holds 1 to 3 recordings, and all of them are fitted together into one model, not one model each.
 
-### Available Equations
+### Model Properties
 
-| Field | Available values | Description |
-|-------|------------------|-------------|
-| `minf_eq` | `sig_fit_minf` | Sigmoidal fit for m∞ |
-| `mtau_eq` | `sig_fit_mtau`, `thermo_fit_mtau`, `thermo_fit_mtau_v2`, `bell_fit_mtau` | Time constant for m |
-| `hinf_eq` | `sig_fit_hinf` | Sigmoidal fit for h∞ |
-| `htau_eq` | `sig_fit_htau` | Time constant for h |
+`initialize.model_properties` sets what the fitted model is registered with. It is optional, and so is each field: an unset field comes from the recordings.
 
-All four default to the `sig_fit_*` value.
+| Field | Type | Unset: taken from the recordings |
+|-------|------|----------------------------------|
+| `ion_channel_name` | string | The recordings' ion channel, as a NEURON name: `Kv6.2` gives `Kv6_2` |
+| `temperature` | float (°C) | The recordings' temperature |
+| `species` | `{"type": "SpeciesFromID", "id_str": ...}` | The recordings' species |
+| `strain` | `{"type": "StrainFromID", "id_str": ...}` | The strain of the recordings of that species, if any |
+| `brain_region` | `{"type": "BrainRegionFromID", "id_str": ...}` | The deepest region containing all the recordings' regions |
 
-### Gate Exponents
+When the recordings differ in ion channel, temperature, species or strain, generation fails with a 422 that names the property ("The recordings differ in temperature (...), so set the model's temperature"), before anything is registered. Set that property to fit them together. A strain must be a strain of the species.
 
-| Field | Type | Default | Constraints | Description |
-|-------|------|---------|-------------|-------------|
-| `m_power` | int or list of int | 1 | 1–4 | Exponent p in g = ḡ · mᵖ · hᵍ |
-| `h_power` | int or list of int | 1 | 0–4 | Exponent q in g = ḡ · mᵖ · hᵍ |
-
-A list sweeps the exponent: `"m_power": [1, 2], "h_power": [0, 1]` gives 2×2 = 4 configs, one fit each. The models of a sweep are all registered under the campaign name with the same SUFFIX, so record which config produced which model.
+The model's subject is the recordings' own subject when they share one with the model's species and strain. Otherwise it is a `Generic <species>[/<strain>]` subject, registered in the project if there is none yet.
 
 ### Ion Channel Name Constraints
 
 - Must start with a letter or underscore
 - Can only contain letters, numbers, and underscores
 - Used as the SUFFIX in the generated `.mod` file
+
+### Model Types
+
+`model_type` is one of two models, chosen by the channel of the recordings:
+
+| `type` | For | Gates | Current in the `.mod` file |
+|--------|-----|-------|---------------------------|
+| `HodgkinHuxleyIonChannelModel` | Channels opened by depolarization, like Kv | m and h | Potassium: `USEION k READ ek WRITE ik` |
+| `HyperpolarizationActivatedIonChannelModel` | HCN1, HCN2, HCN3, HCN4 | m only (no inactivation) | `NONSPECIFIC_CURRENT ihcn`, with `ehcn` set to `reversal_potential` |
+
+The model must match the recordings, by the name of their `ion_channel`. Generation fails with a 422 when HCN recordings are given the Hodgkin-Huxley model, when other recordings are given the HCN model, or when HCN and other recordings are mixed.
+
+### Available Equations
+
+| Field | Hodgkin-Huxley | HCN | Description |
+|-------|----------------|-----|-------------|
+| `minf_eq` | `sig_fit_minf` | `sig_fit_minf` (decreasing with voltage) | Steady state of m |
+| `mtau_eq` | `sig_fit_mtau` (default), `thermo_fit_mtau`, `thermo_fit_mtau_v2`, `bell_fit_mtau` | `bell_fit_mtau` (default), `thermo_fit_mtau` | Time constant of m |
+| `hinf_eq` | `sig_fit_hinf` | — | Steady state of h |
+| `htau_eq` | `sig_fit_htau` | — | Time constant of h |
+
+For HCN, the recordings only give the time constant below the half-activation voltage, so only the equations that can peak there are offered.
+
+### Gate Exponents and Reversal Potential
+
+| Field | Model | Type | Default | Constraints | Description |
+|-------|-------|------|---------|-------------|-------------|
+| `m_power` | both | int or list of int | 1 | 1–4 | Exponent p in g = ḡ · mᵖ · hᵍ |
+| `h_power` | Hodgkin-Huxley | int or list of int | 1 | 0–4 | Exponent q in g = ḡ · mᵖ · hᵍ |
+| `reversal_potential` | HCN | float or list of float | -30.0 | mV | Reversal potential of the HCN current |
+
+The HCN reversal potential cannot be measured from the activation protocol, where the current is inward at every step, so it is set; -30 mV is typical in physiological solutions.
+
+A list sweeps the value: `"m_power": [1, 2], "h_power": [0, 1]` gives 2×2 = 4 configs, one fit each, and `"reversal_potential": [-35.0, -30.0, -25.0]` gives 3. The models of a sweep are all registered under the campaign name with the same SUFFIX, so record which config produced which model.
+
+### What HCN Recordings Need
+
+The HCN fit uses only the Activation protocol of the recordings: long hyperpolarizing steps from a depolarized holding voltage. A fit fails, at run time rather than at generation, when:
+
+- A repetition has fewer than 2 steps at or above -50 mV, where the channel is closed; they are used to estimate the leak.
+- Fewer than 3 steps have a reliable activation time constant: the current must visibly activate during the step, with a time constant shorter than the step. Longer or more hyperpolarized steps are needed.
+- The file has no Activation protocol with a stimulus command ("No usable activation traces").
 
 ### Response
 
@@ -200,6 +253,8 @@ After fitting, the result is registered as an `ion-channel-model` entity in Enti
 - Figures (PDF) — traces, stimuli, steady state, time constant plots
 - Figure summary JSON
 - Metadata: `nmodl_suffix`, `conductance_name`, `neuron_block`, `temperature_celsius`, `brain_region`, `subject`
+
+The model's `name` is the campaign name, `nmodl_suffix` is the resolved `ion_channel_name`, and `conductance_name` is `g<ion_channel_name>bar`. `temperature_celsius`, `brain_region` and `subject` are the resolved model properties. For an HCN model, `neuron_block` has a `nonspecific` current (`ihcn`) and no `useion`.
 
 Query the output:
 ```
@@ -410,7 +465,8 @@ Record, as the session goes:
 **For fitting (Part 1):**
 - **Objective** — which channel, in which cell type / brain region / species, and what the model is for.
 - **Recordings used** — which ion-channel recordings, the experimental protocol behind them (voltage steps, holding potential, temperature, solutions if known), and why these recordings suit the channel being fitted.
-- **Model form** — the equations and gate exponents chosen, and the **biophysical justification**: which gating processes (activation, inactivation) are being represented and why that form is appropriate for this channel.
+- **Model form** — the model type, equations and gate exponents chosen, and the **biophysical justification**: which gating processes (activation, inactivation) are being represented and why that form is appropriate for this channel. For HCN, the reversal potential used and why.
+- **Model properties** — any property set rather than taken from the recordings (temperature, species, strain, brain region), and why.
 - **Fit outcome** — the fitted kinetic parameters with units, the resulting voltage-dependence (V½, slope, time constants), and how well the model reproduces the recorded traces. Include the fit-quality figures.
 - **Caveats** — temperature the fit is valid at, voltage range covered by the data, any gating process deliberately not modelled.
 
