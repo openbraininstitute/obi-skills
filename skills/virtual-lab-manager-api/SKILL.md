@@ -77,16 +77,21 @@ If a tool reports that no workspace could be determined, the user has no recent 
 
 The pattern:
 
-1. **Write the code to a file, then launch it detached in one short call:**
+1. **Write the code to a file, then launch it detached in one short call**, from `execute-python`:
 
-   ```bash
-   # execute-shell — returns immediately
-   cd /home/jovyan/<topic>
-   nohup python code/run.py > results/<run>/run.log 2>&1 &
-   echo "started pid $!"
+   ```python
+   # execute-python — returns immediately
+   import subprocess
+   log = open("/home/jovyan/<topic>/results/<run>/run.log", "w")   # create results/<run>/ first
+   p = subprocess.Popen(["python", "/home/jovyan/<topic>/code/run.py"], cwd="/home/jovyan/<topic>",
+                        stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                        start_new_session=True)
+   print("started pid", p.pid)
    ```
 
-   Have the script print a clear sentinel (e.g. `echo DONE` / a final `print("DONE")`) and write its real outputs under the topic directory, so completion is unambiguous.
+   `start_new_session=True` keeps the job alive after the call returns. A plain `nohup … &` from `execute-shell` is killed when the call ends, often before it has even created its log, and a command ending in `&` is refused when a `kernel` is given. If you must use `execute-shell`, put the job on one line and wait a second before returning: `nohup python code/run.py > results/<run>/run.log 2>&1 & sleep 1; echo "started pid $!"` (note that `cd X && nohup … &` sends the `cd` to the background too).
+
+   Have the script print a clear sentinel (e.g. a final `print("DONE")`) and write its real outputs under the topic directory, so completion is unambiguous.
 
 2. **Poll in later short calls** — check the log or the output file; never re-run the job to "see if it's done":
 
@@ -102,6 +107,7 @@ Things to keep in mind:
 - **A timed-out foreground call is not a failure to retry.** Re-issuing it starts a *second* run — over the same output paths — which for tasks with "output already exists" guards then errors confusingly. Inspect the log/output before doing anything again.
 - **Keep the launching call itself short.** Do setup (writing the script, staging inputs) in their own quick calls; the call that starts the long job should do little more than `nohup … &`.
 - **Poll on a sensible cadence**, and surface progress from the log to the user rather than sitting silent. Consider having the script emit progress lines it can tail.
+- **`OBI_ACCESS_TOKEN` expires an hour after the sandbox starts** and is not refreshed by new calls or new kernels, so a job that calls OBI APIs must finish before then; check the token's `exp` claim first (see [[obi-sandbox-auth]]).
 - **Redirect state that needs the environment** (`OBI_VLAB_ID`, `OBI_PROJECT_ID`, tokens) is read at launch time; if you background a job in a redirected project, pass the same `vlab_id`/`project_id` on the launching call so it runs in the intended pod.
 
 ## Passing the workspace to the other OBI APIs
