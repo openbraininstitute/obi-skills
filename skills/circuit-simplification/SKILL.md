@@ -22,7 +22,7 @@ A campaign runs **one algorithm** and registers **one circuit** per generated co
 
 1. **Generate the campaign** → `POST` to obi-one → creates task-config entities in EntityCore
 2. **Find the child config ID** → `GET` EntityCore
-3. **Estimate cost** (optional) → `POST` to obi-one with the child config ID
+3. **Estimate cost** → `POST` to obi-one with the child config ID
 4. **Launch** → `POST` to obi-one with the child config ID → registers the simplified circuit
 
 > **Run it as a launched task, never in the sandbox.** Configure and launch the task through the API, even if the simplification libraries can be imported in the sandbox: the task checks the output circuit and registers it with its derivation from the parent.
@@ -66,11 +66,13 @@ GET /api/entitycore/circuit?authorized_project_id=<project-id>
 
 Simplification works on **biophysical** neurons: pick a circuit with `has_morphologies` and `has_electrical_cell_models`. A point-neuron circuit (e.g. one that is already simplified) has nothing to simplify. Virtual populations (e.g. thalamic inputs) are kept as they are.
 
-### Check the morphologies before NeuronReduce or NEAT
+### Check the parent before offering an algorithm
 
-`NeuronReduceAlgorithm` and `NeatReductionAlgorithm` read one morphology file per cell (SWC, ASC or H5) from the population's `morphologies_dir`. Many circuits on the platform keep their morphologies only in a merged HDF5 file (`alternate_morphologies` → `h5v1`) and leave `morphologies_dir` empty. On those, both algorithms fail at launch, after the estimate. The other algorithms work with either layout.
+Two properties of the parent rule algorithms out, and a job that hits either fails only after launch. Check both, without staging the circuit, and offer only the algorithms that pass.
 
-Read the parent's `circuit_config.json` without staging the circuit:
+**Morphologies, for NeuronReduce and NEAT.** `NeuronReduceAlgorithm` and `NeatReductionAlgorithm` read one morphology file per cell (SWC, ASC or H5) from the population's `morphologies_dir`. Many circuits on the platform keep their morphologies only in a merged HDF5 file (`alternate_morphologies` → `h5v1`) and leave `morphologies_dir` empty. On those, both algorithms fail at launch, after the estimate. The other algorithms work with either layout.
+
+Read the parent's `circuit_config.json`:
 
 ```
 GET /api/entitycore/circuit/<parent-circuit-uuid>
@@ -80,13 +82,23 @@ GET /api/entitycore/circuit/<parent-circuit-uuid>/assets/<asset-id>/download?ass
 
 For each biophysical node population, `networks.nodes[].populations.<name>.morphologies_dir`, or `components.morphologies_dir` when the population has none, must be a non-empty path. If it is empty, don't offer NeuronReduce or NEAT for this circuit.
 
+**E-types, for the other seven.** `SingleCompartmentAlgorithm` and the six point-neuron algorithms take each cell's model from a built-in table of the 11 nbS1 e-types: `bAC`, `bIR`, `bNAC`, `bSTUT`, `cACint`, `cADpyr`, `cIR`, `cNAC`, `cSTUT`, `dNAC`, `dSTUT`. If a biophysical cell has another e-type, or none, they fail after launch, and the job is still charged. NeuronReduce and NEAT don't use the table.
+
+```
+GET /api/obi-one/declared/mapped-circuit-properties/<parent-circuit-uuid>
+```
+
+`BiophysicalNeuronalPopulation` lists the biophysical populations, and `NodePropertyUniqueValuesByPopulation.<population>.etype` the e-types of each. If one of them is not in the table, don't offer these seven algorithms for this circuit. The endpoint lists only properties stored as categories (`@library`) with at most 25 values, and small populations often store `etype` as plain strings. For a population with no `etype` there, read its node file: download it as above, with `asset_path` set to the population's `nodes_file` relative to the circuit directory (e.g. `S1nonbarrel_neurons/nodes.h5`). The e-types are in `nodes/<population>/0/etype`, as strings or as indices into `nodes/<population>/0/@library/etype`.
+
+If neither check passes, no algorithm can simplify this circuit: tell the user.
+
 ## Choosing the Algorithm
 
 The `algorithm` block selects the model. Its `type` is the block name in the first column.
 
 | `type` | Model | Output simulator | Target neuron set |
 |---|---|---|---|
-| `SingleCompartmentAlgorithm` (default) | One compartment per cell, synapses moved to the soma, dendritic filtering kept by fitted correction filters; active and passive properties kept | NEURON | ✓ |
+| `SingleCompartmentAlgorithm` (default) | One compartment per cell, synapses moved to the soma, dendritic filtering kept by fitted correction filters; active and passive properties kept, from the simplified e-model of the cell's e-type | NEURON | ✓ |
 | `NeuronReduceAlgorithm` | Each dendritic subtree reduced to an equivalent cylinder (Amsalem et al. 2020); synapses remapped by transfer impedance | NEURON | — |
 | `NeatReductionAlgorithm` | *Experimental.* Dendrites reduced analytically to a few compartments (NEAT) | NEURON | — |
 | `LifNestAlgorithm` | Leaky integrate-and-fire (`iaf_psc_alpha`) | NEST | — |
@@ -98,11 +110,11 @@ The `algorithm` block selects the model. Its `type` is the block name in the fir
 
 Tell the user what each choice keeps and loses:
 
-- **Point-neuron models are not fitted to the detailed cells.** Capacitance, reset, refractory and adaptation parameters come from literature templates. Only input resistance, resting potential, a rheobase-derived threshold and the synaptic kinetics come from the circuit. Izhikevich ignores input resistance and resting potential too, and fails on an e-type it has no preset for.
+- **Point-neuron models are not fitted to the detailed cells.** Capacitance, reset, refractory and adaptation parameters come from literature templates. Input resistance, resting potential and a rheobase-derived threshold are those of the cell's e-type in the built-in table, not the cell's own; only the synaptic kinetics come from the circuit. Izhikevich doesn't use input resistance or resting potential at all: it takes a preset firing pattern per e-type.
 - **Point-neuron models are AMPA-only:** the NMDA component of excitatory synapses (about 40% of excitatory charge at rest) is not represented.
 - **Point-neuron models have no morphology:** no dendritic filtering, no synapse locations.
 - `SingleCompartmentAlgorithm` keeps the most biophysics and is the most expensive: fitting the filters runs NEURON simulations of the detailed cells.
-- `NeuronReduceAlgorithm` and `NeatReductionAlgorithm` need the morphologies as individual files: check the parent first (see above).
+- `NeuronReduceAlgorithm` and `NeatReductionAlgorithm` need the morphologies as individual files, and the other seven need every biophysical cell to have one of the 11 nbS1 e-types: check the parent first (see above).
 
 ### SingleCompartmentAlgorithm options
 
@@ -200,9 +212,9 @@ Only `SingleCompartmentAlgorithm` accepts a `target_neuron_set`; with any other 
 GET /api/entitycore/task-config?task_config_type=circuit_simplification__config&task_config_generator_id=<campaign-id>
 ```
 
-## Step 3: Estimate Cost (optional)
+## Step 3: Estimate Cost
 
-`POST /api/obi-one/declared/task/estimate` with `{ "task_type": "circuit_simplification", "config_id": "<child-config-uuid>" }`.
+`POST /api/obi-one/declared/task/estimate` with `{ "task_type": "circuit_simplification", "config_id": "<child-config-uuid>" }`. Show the user the estimated cost and get their go-ahead before launching (see [[parameter-scan]]).
 
 The response gives `cost` in credits and `parameters`: `count`, the number of neurons simplified (the target neuron set, or all biophysical neurons), and `service_subtype`, the price tier:
 
@@ -218,7 +230,7 @@ A target neuron set that selects no neuron fails here ("target neuron set resolv
 
 `POST /api/obi-one/declared/task/launch` with `{ "task_type": "circuit_simplification", "config_id": "<child-config-uuid>" }` → `{ task_type, config_id, activity_id, job_id }`.
 
-Do the token exchange of [[obi-sandbox-auth]] before the first launch of the session. The launch system refreshes the user's token from the one that exchange stores; if the stored one is stale, the launch returns `500 "Failed to submit task job"`, which doesn't say why. Exchange the token and launch again.
+Do the token exchange of [[obi-sandbox-auth]] before the first launch of the session. The launch system refreshes the user's token from the one that exchange stores; if the stored one is stale, the launch returns `500 "Failed to submit task job"`, which doesn't say why. Exchange the token and launch again. If it still returns 500, see [[parameter-scan]], section "When /task/launch returns 500" (`#when-tasklaunch-returns-500`), but don't use its sandbox method: simplification runs only as a launched task.
 
 ## Step 5: Monitor and Collect
 
@@ -232,7 +244,8 @@ On failure the job's `status` is `error`. Near the end of its `logs.stream`, an 
 | Error in the logs | Cause |
 |---|---|
 | `zip() argument 2 is longer than argument 1` | A target neuron set that selects part of a population (see "Simplifying only some neurons") |
-| `biophysical_neuron_models_dir / morphologies_dir not set` | NeuronReduce or NEAT on a circuit whose morphologies are only in an HDF5 file (see "Check the morphologies before NeuronReduce or NEAT") |
+| `biophysical_neuron_models_dir / morphologies_dir not set` | NeuronReduce or NEAT on a circuit whose morphologies are only in an HDF5 file (see "Check the parent before offering an algorithm") |
+| `Preflight etype-coverage check failed` or `No simplified model registered for etype(s)`, with the missing e-types | Single compartment or a point-neuron algorithm on a circuit with e-types outside the built-in table (see "Check the parent before offering an algorithm") |
 
 ## Simulating the Result
 
