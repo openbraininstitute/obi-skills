@@ -53,7 +53,7 @@ import time
 
 import requests
 
-VERSION = "7"
+VERSION = "8"
 
 ENV = os.environ.get("OBI_ENVIRONMENT", "staging")
 _ENTITYCORE = {
@@ -81,8 +81,23 @@ RETRY_STATUS = {429, 502, 503, 504}
 RETRY_TYPES = {"request-in-progress"}
 TOPIC = re.compile(r"[a-z0-9][a-z0-9.-]{1,62}")
 ENTITY_TYPE = re.compile(r"[a-z][a-z0-9_]{1,62}")
-# The card type the web app's entity picker writes for an EntityCore type; any other type is written as it is.
-CARD_TYPES = {"cell_morphology": "morphology", "electrical_cell_recording": "trace"}
+# The EntityCore types the web app draws a card for, each with the type its card line names (the
+# entity picker writes morphology and trace). A card of any other type says "Not in this catalogue".
+CARD_TYPES = {type: type for type in (
+    "analysis_notebook_result", "analysis_notebook_template", "brain_region", "circuit",
+    "circuit_extraction_campaign", "circuit_simplification_campaign", "efeature_extraction_campaign",
+    "efeature_extraction_result", "em_cell_mesh", "em_synapse_mapping_campaign", "emodel",
+    "emodel_optimization_campaign", "emodel_validation_campaign", "emodel_validation_result",
+    "experimental_bouton_density", "experimental_neuron_density", "experimental_synapses_per_connection",
+    "ion_channel_model", "ion_channel_modeling_campaign", "ion_channel_recording", "memodel",
+    "simulatable_extracellular_recording_array", "simulation", "simulation_campaign", "simulation_result",
+    "single_neuron_simulation", "single_neuron_synaptome", "single_neuron_synaptome_simulation",
+    "skeletonization_campaign",
+)} | {"cell_morphology": "morphology", "electrical_cell_recording": "trace"}
+CARD_LINE_TYPES = frozenset(CARD_TYPES.values())
+CARD = re.compile(r"::entity\[(?:\\.|[^\]\\\n])*\]\{([^}\n]*)\}")
+CARD_TYPE = re.compile(r'(?:^|\s)type="?([\w-]+)')
+CARD_ID = re.compile(r'(?:^|\s)id="?[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"?(?:\s|$)')
 SECRET = re.compile(r"eyJ[\w-]{20,}\.[\w-]{20,}\.|[Bb]earer\s+[\w.-]{20,}|X-Amz-Signature=")
 PLUMBING = re.compile(
     r"\b(?:HTTP|status(?: code)?|error|answered|returned|responded)\W{1,3}[45]\d\d\b"
@@ -534,8 +549,8 @@ def edit(page_id, ops):
         block written. already_sent is True when this same edit was applied before.
 
     Raises:
-        ValueError: Too many operations, too much text, an empty text, or a credential or
-            session plumbing in the text. No call is made.
+        ValueError: Too many operations, too much text, an empty text, a credential or session
+            plumbing in the text, or a card line the web app can't draw. No call is made.
         TypeError: An operation is not a dict, or its markdown is not a string. No call is made.
         LogbookError: The service refused the edit. 409 with type "block-changed" means someone
             changed the block since you read it. 409 "block-missing" means it is gone.
@@ -560,7 +575,12 @@ def edit(page_id, ops):
 
 
 def _refuse(text):
-    """Raises ValueError when text holds a credential or session plumbing."""
+    """Raises ValueError when text holds a credential, session plumbing or a card the web app can't draw."""
+    for attrs in CARD.findall(text):
+        type = CARD_TYPE.search(attrs)
+        if type is None or type.group(1) not in CARD_LINE_TYPES or not CARD_ID.search(attrs):
+            raise ValueError(f"This card line cannot be drawn ({attrs!r}). Write only the `card` that entity_card "
+                             "or find_entities answers, as it is; never write a card line by hand.")
     if SECRET.search(text):
         raise ValueError("This text holds a token or a signed address. Credentials never go into the log: remove it.")
     found = PLUMBING.search(text)
@@ -865,15 +885,27 @@ def _entity_type(type):
     return type
 
 
-def _card(entity):
-    """Returns an EntityCore entity as the fields a session uses, with the card line that links it."""
-    type = entity["type"]
+def _card_type(type):
+    """Returns the type a card line names for an EntityCore type, or raises when the web app has no card for it."""
+    if type not in CARD_TYPES:
+        raise ValueError(f"The web app draws no card for a {type}: name it in a sentence instead, or link the "
+                         "entity it belongs to (a simulation, a campaign, the model it was built from).")
+    return CARD_TYPES[type]
+
+
+def _card(entity, type=None):
+    """Returns an EntityCore entity as the fields a session uses, with the card line that links it.
+
+    type is the one asked for, kept when the answer names none (a brain region).
+    """
+    type = entity.get("type") or type
+    card_type = _card_type(type)
     name = entity.get("name") or entity["id"]
     return {"id": entity["id"], "name": name, "type": type,
             "brain_region": (entity.get("brain_region") or {}).get("name"),
             "species": ((entity.get("subject") or {}).get("species") or {}).get("name"),
             "public": entity.get("authorized_public"),
-            "card": f"::entity[{_label(name)}]{{type={CARD_TYPES.get(type, type)} id={entity['id']}}}"}
+            "card": f"::entity[{_label(name)}]{{type={card_type} id={entity['id']}}}"}
 
 
 def find_entities(type, search=None, public=None, page_size=10):
@@ -893,17 +925,18 @@ def find_entities(type, search=None, public=None, page_size=10):
         that links the entity, to send with `write` as it is.
 
     Raises:
-        ValueError: The type is not an EntityCore type name.
+        ValueError: The type is not an EntityCore type name, or the web app draws no card for it.
         LogbookError: EntityCore refused the call (404 for a type it does not have).
     """
     type = _entity_type(type)
+    _card_type(type)
     params = {"page_size": max(1, min(int(page_size), 50)), "order_by": "-creation_date"}
     if search:
         params["name__ilike"] = _words(search)
     if public is not None:
         params["authorized_public"] = "true" if public else "false"
     rows = call("GET", f"{ENTITYCORE}/{type.replace('_', '-')}", params=params).json()["data"]
-    return [_card(row) for row in rows]
+    return [_card(row, type) for row in rows]
 
 
 def entity_card(entity_id, type=None):
@@ -919,14 +952,15 @@ def entity_card(entity_id, type=None):
         The entity as in `find_entities`, with its card.
 
     Raises:
-        ValueError: The type is not an EntityCore type name.
+        ValueError: The type is not an EntityCore type name, or the web app draws no card for it.
         LogbookError: 404 when there is no such entity or the user cannot read it, 422 for an id
             that is not a UUID.
     """
     if type is None:
         type = call("GET", f"{ENTITYCORE}/entity/{entity_id}").json()["type"]
     type = _entity_type(type)
-    return _card(call("GET", f"{ENTITYCORE}/{type.replace('_', '-')}/{entity_id}").json())
+    _card_type(type)
+    return _card(call("GET", f"{ENTITYCORE}/{type.replace('_', '-')}/{entity_id}").json(), type)
 
 
 def _files_folder(log_id):
@@ -1082,6 +1116,23 @@ def _selfcheck():
     for science in ("Threshold 6.9 µA/cm² at 503 ms", "gNa 120 mS/cm², 6.3 °C, dt = 0.005 ms", "n = 404 cells",
                     "Hodgkin & Huxley 1952, J Physiol 117:500", "rest at -65 mV, peak +35 mV"):
         assert not PLUMBING.search(science), science
+    uuid = "0b0e7a52-6f1e-4c55-9d1c-3a4f3c2f7f10"
+    assert _card({"type": "cell_morphology", "id": uuid, "name": "L5 [TPC]"})["card"] == \
+        f"::entity[L5 [TPC\\]]{{type=morphology id={uuid}}}"
+    _refuse(f"Used:\n\n::entity[Sim]{{type=simulation id={uuid}}}\n::entity[A]{{type=trace id={uuid}}}")
+    for bad in ("task_config", "research_log", "subject"):
+        try:
+            _card({"type": bad, "id": uuid})
+        except ValueError:
+            continue
+        raise AssertionError(f"card of type {bad!r} accepted")
+    for bad in (f"::entity[x]{{type=cell_morphology id={uuid}}}", f"::entity[x]{{type=task_config id={uuid}}}",
+                "::entity[x]{type=circuit id=42}", f"::entity[x]{{id={uuid}}}"):
+        try:
+            _refuse(bad)
+        except ValueError:
+            continue
+        raise AssertionError(f"card line {bad!r} accepted")
     for bad in ([], [{"append": " "}], [{"append": "x"}] * (MAX_OPS + 1), [{"append": "eyJ" + "a" * 24 + "." + "b" * 24 + ".c"}]):
         try:
             edit("page", bad)

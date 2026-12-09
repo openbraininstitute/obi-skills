@@ -87,7 +87,9 @@ Linking an entity adds its card to a page, exactly as a person does with "Link e
 - **You have the id** (an entity the work used or produced): `lb.entity_card(entity_id)` (add `type="circuit"` when you know it: one call less).
 - **You have a name or a kind** ("the hex0 circuit", "a rat L5 morphology"): `lb.find_entities(type, search="hex0")`. `type` is the EntityCore type (`circuit`, `cell_morphology`, `emodel`, `memodel`, `ion_channel_model`, `electrical_cell_recording`, `em_cell_mesh`, `simulation`, …). It lists the public entities and those of the project, as the web app's picker does; `public=True` or `public=False` keeps one of the two. More than one fits → ask the user which, by name, brain region and species.
 - Both answer `id`, `name`, `type`, `brain_region`, `species`, `public` and `card`. Write `card` as it is, one per line, with any text around it: `lb.write(log_id, "Circuit used:\n\n" + c["card"], section="Inputs & Provenance")`. Several cards of one moment go in one write.
-- **Never write the `::entity[...]` line by hand.** The type in it is the one the web app uses (`morphology` for `cell_morphology`, `trace` for `electrical_cell_recording`), and `entity_card` checks the user can read the entity first. A wrong type or id draws a card that says "Not found".
+- **Never write the `::entity[...]` line by hand.** The type in it is the one the web app uses (`morphology` for `cell_morphology`, `trace` for `electrical_cell_recording`), and `entity_card` checks the user can read the entity first. A wrong type or id draws a card that says "Not found". `write` and `edit` refuse a card line whose type the web app has no card for, or whose id is not a UUID.
+- **Only entities the web app has a card for are linked**: models, morphologies, recordings, circuits, densities, simulations and their campaigns and results, and the campaigns and results of the platform's workflows. For any other type (a config, a task result, a subject, an atlas) `entity_card` and `find_entities` raise `ValueError`: name it in a sentence instead, or link the entity it belongs to.
+- **A simulation**: link the campaign (`simulation_campaign`) or the simulation (`simulation`) the run made, and its result (`simulation_result`). The card's "View in 3D" opens the model the simulation ran on, as the workflows page does: the circuit for a circuit simulation, the ME-model for a single-neuron one. Ion channel model simulations have no 3D view.
 - `404` from `entity_card`: no such entity, or the user cannot read it (another project). `422`: the id is not a UUID. Say so to the user; never link it anyway.
 
 ## Calling the research log
@@ -110,7 +112,7 @@ lb = importlib.reload(lb)
 print(lb.VERSION)
 ```
 
-It prints `7` → go to step 3. `ModuleNotFoundError`, or another version → step 2. `invalidate_caches` makes Python look at the folder again, so a client installed after a failed import is found in the same kernel. The reload reads the file again, so a kernel that kept an older copy in memory does not hide a missing or old file.
+It prints `8` → go to step 3. `ModuleNotFoundError`, or another version → step 2. `invalidate_caches` makes Python look at the folder again, so a client installed after a failed import is found in the same kernel. The reload reads the file again, so a kernel that kept an older copy in memory does not hide a missing or old file.
 
 **2. Install the client** (only when step 1 failed; the home is kept, so this is once per user, not per session). Use the first way that works, and go to the next one at once when a way fails:
 
@@ -129,7 +131,7 @@ It prints `7` → go to step 3. `ModuleNotFoundError`, or another version → st
   A 404 means the client of this skill is not published yet (a skill used from a branch, before its merge): go to 2b. A different SHA-256 means the published client is another version than your skill: never use it, go to 2b. Never skip the check: this code runs as the user.
 - **2b. Upload it from your side.** `{obi}:execute-shell(command="mkdir -p /home/jovyan/obi-tools")`, then `{obi}:get-sandbox-upload-url(path="/home/jovyan/obi-tools/obi_logbook.py")`, then from your shell: `curl -X PUT --data-binary @<this skill's folder>/scripts/obi_logbook.py "<upload_url>"`. The bytes do not pass through you. A refused connection (your shell may not reach that address) → 2c.
 - **2c. Write it yourself.** Read `scripts/obi_logbook.py` and write it with `{obi}:execute-python` in parts of about 300 lines, exactly as they are: the first part with `pathlib.Path("/home/jovyan/obi-tools/obi_logbook.py").write_text(part)`, the next ones appended (`open(path, "a").write(part)`). Use a raw string for each part so backslashes stay as they are.
-- **Prove the copy**, whatever the way: `{obi}:execute-shell(command="python /home/jovyan/obi-tools/obi_logbook.py")` must print `obi_logbook 7 self-check ok`. Anything else → the copy is damaged: install again. Then redo step 1.
+- **Prove the copy**, whatever the way: `{obi}:execute-shell(command="python /home/jovyan/obi-tools/obi_logbook.py")` must print `obi_logbook 8 self-check ok`. Anything else → the copy is damaged: install again. Then redo step 1.
 - **No way worked** → tell the user before any scientific work, with what failed. Never write the log another way (no hand-made HTTP calls, no other tool), and never do the work first to log it later.
 
 **3. Configure it:**
