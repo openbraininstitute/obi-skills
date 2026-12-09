@@ -68,8 +68,10 @@ ion_channel_modeling__execution (task-activity) → IonChannelModel (output) —
 ### Pre-requisite: Finding Ion Channel Recordings
 
 ```
-GET /api/entitycore/ion-channel-recording?project_id=<project-id>
+GET /api/entitycore/ion-channel-recording?ion_channel__name=Kv1.1&authorized_public=true
 ```
+
+Use `authorized_project_id=<project-id>` for the project's own recordings, `authorized_public=true` for public ones, and narrow with `ion_channel__name` or `temperature`.
 
 Each recording has metadata including `ion_channel`, `temperature`, `ljp` (liquid junction potential), `brain_region`, and `subject`. `ion_channel.name` decides which model type fits it (see Model Types).
 
@@ -190,6 +192,8 @@ The HCN fit uses only the Activation protocol of the recordings: long hyperpolar
 - Fewer than 3 steps have a reliable activation time constant: the current must visibly activate during the step, with a time constant shorter than the step. Longer or more hyperpolarized steps are needed.
 - The file has no Activation protocol with a stimulus command ("No usable activation traces").
 
+> **Availability:** as of 2026-12-09, production has no HCN1–4 ion channel recordings (`ion_channel__name__ilike=%hcn%` returns 0), although the HCN1–4 ion channel entities exist. An HCN fit needs recordings uploaded first; check before planning one.
+
 ### Response
 
 Returns the **campaign ID** (the `ion_channel_modeling__campaign` task-config):
@@ -206,9 +210,13 @@ The campaign is not launchable; run its child configs.
 GET /api/entitycore/task-config?task_config_type=ion_channel_modeling__config&task_config_generator_id=<campaign-id>
 ```
 
-### Step 3: Run Each Config
+Children are named `Ion channel modeling 0`, `Ion channel modeling 1`, … — not after the campaign — so find them by `task_config_generator_id`, not by name.
 
-The fit runs on the obi-one launch system, one request per child config. This is the path the platform's build workflow uses:
+### Step 3: Estimate, then Run Each Config
+
+The fit runs on the obi-one launch system, one request per child config. This is the path the platform's build workflow uses.
+
+Estimate first with the same body on `POST /api/obi-one/declared/task/estimate` (a fit was estimated at 6 credits on production). Show the user the estimated cost and get their go-ahead before launching (see [[parameter-scan]]).
 
 **Endpoint:** `POST /api/obi-one/declared/task/launch`
 
@@ -234,7 +242,7 @@ The fit runs on the obi-one launch system, one request per child config. This is
 
 Each request reserves the credits for one fit. `activity_id` is the `ion_channel_modeling__execution` task-activity of the fit.
 
-The small-scale simulator also has an ion channel build endpoint (`/api/small-scale-simulator/ion-channel/build/run`), but it pins older obi-one and ion-channel-builder versions without HCN support, and the platform does not use it. Do not launch the same config through both, as that fits it twice.
+If launch returns **500 `"Failed to submit task job"`**, no job was created: there is no `job_id`, so the Step 4 logs do not exist, and the execution task-activity is left in `error`. See [[parameter-scan]], section "When /task/launch returns 500" (`#when-tasklaunch-returns-500`). Unlike other tasks, a fit has no sandbox method: `ion_channel_builder` is not installable in the sandbox.
 
 ### Step 4: Monitor
 
@@ -264,8 +272,10 @@ The model's `name` is the campaign name, `nmodl_suffix` is the resolved `ion_cha
 
 Query the output:
 ```
-GET /api/entitycore/ion-channel-model?project_id=<project-id>
+GET /api/entitycore/ion-channel-model?authorized_project_id=<project-id>
 ```
+
+(or `authorized_public=true` for public models).
 
 ---
 
@@ -298,10 +308,11 @@ Simulation results (SONATA output files)
 ### Pre-requisite: Finding Ion Channel Models
 
 ```
-GET /api/entitycore/ion-channel-model?project_id=<project-id>
+GET /api/entitycore/ion-channel-model?authorized_project_id=<project-id>
+GET /api/entitycore/ion-channel-model?authorized_public=true
 ```
 
-Important fields: `id`, `nmodl_suffix`, `conductance_name`, `max_permeability_name`.
+The first lists the project's own models, the second public ones. Important fields: `id`, `nmodl_suffix`, `conductance_name`, `max_permeability_name`.
 
 ### Step 1: Generate the Simulation Campaign
 
@@ -319,7 +330,8 @@ Important fields: `id`, `nmodl_suffix`, `conductance_name`, `max_permeability_na
   },
   "initialize": {
     "type": "IonChannelModelSimulationScanConfig.Initialize",
-    "duration": 100.0,
+    "simulation_length": 1000.0,
+    "v_init": -80.0,
     "temperature": 34.0
   },
   "ion_channel_models": {
@@ -333,20 +345,34 @@ Important fields: `id`, `nmodl_suffix`, `conductance_name`, `max_permeability_na
     }
   },
   "stimuli": {
-    "step_current": {
-      "type": "<StimulusType>",
-      ...
+    "vclamp": {
+      "type": "SEClampSomaticStimulus",
+      "neuron_set": null,
+      "level1_duration": 250.0, "level1_voltage": -80.0,
+      "level2_duration": 500.0, "level2_voltage": [-60.0, -40.0, -20.0, 0.0, 20.0, 40.0],
+      "level3_duration": 250.0, "level3_voltage": -80.0
     }
   },
   "recordings": {
-    "voltage": {
-      "type": "<RecordingType>",
-      ...
+    "current": {
+      "type": "IonChannelVariableRecording",
+      "neuron_set": null,
+      "dt": 0.1,
+      "variable": {
+        "type": "IonChannelVariableForRecording",
+        "ion_channel_id": "<ion-channel-model-uuid>",
+        "variable_name": "ik_Kv1_1"
+      }
     }
   },
   "timestamps": {}
 }
 ```
+
+- `initialize` takes `simulation_length` (ms, default 1000), `v_init` (mV, default -80), `temperature` (°C) and `random_seed`; it rejects unknown fields, so `duration` is a 422.
+- **`conductance` is not applied (platform bug, 2026-12-09).** The simulation uses the `.mod` file's default conductance whatever value is requested (for Kv1.1, 1e-5 instead of the requested 1e-3 S/cm²). See Known Issues.
+- **Stimuli.** For channel characterization use voltage clamp. `SEClampSomaticStimulus` is a three-level clamp (`level{1,2,3}_duration` in ms, `level{1,2,3}_voltage` in mV) and takes no timestamps. A list on a level (above, `level2_voltage`) is a sweep: one simulation per value, as for an activation I–V. `MultiLevelSEClampSomaticStimulus` takes `duration_voltage`: a list of `{"type":"DurationVoltageCombination","duration":…,"voltage":…}` played back to back from t = 0. The current-clamp somatic stimuli (`ConstantCurrentClampSomaticStimulus`, …) are also accepted.
+- **Recordings.** `IonChannelVariableRecording` records one variable of a model: `variable_name` is a NEURON range variable, `<name>_<nmodl_suffix>` — the channel current is `i<ion>_<suffix>` (`ik_Kv1_1`, `ina_NaTg`; `ihcn_<suffix>` for an HCN model), the conductance `<conductance_name>_<nmodl_suffix>`, both fields of the IonChannelModel entity (e.g. `gKv1_1bar_Kv1_1_0001`). `SomaVoltageRecording` records the membrane voltage (`dt`, ms).
 
 ### Ion Channel Model Reference Types
 
@@ -365,7 +391,7 @@ Any numeric field can be a list to create a grid:
 "temperature": [22.0, 34.0, 37.0]
 ```
 
-This creates 3×3 = 9 simulations.
+This creates 3×3 = 9 simulations. Until the conductance bug (Known Issues) is fixed, a `conductance` sweep gives identical traces.
 
 ### Response
 
@@ -396,7 +422,7 @@ GET /api/entitycore/simulation?simulation_campaign_id=<campaign-id>
 }
 ```
 
-Note: The `task_type` for ion channel simulation execution is `ion_channel_model_simulation_execution` (legacy entity path using `Simulation` entity directly, not `task-config`).
+Note: The `task_type` for ion channel simulation execution is `ion_channel_model_simulation_execution` (legacy entity path using `Simulation` entity directly, not `task-config`). Run `POST /api/obi-one/declared/task/estimate` with the same body first (about 1 credit per simulation). Show the user the estimated cost and get their go-ahead before launching (see [[parameter-scan]]). A 500 `"Failed to submit task job"` here is the same launch failure as in Part 1 — see [[parameter-scan]], section "When /task/launch returns 500" (`#when-tasklaunch-returns-500`).
 
 ### Step 4: Monitor
 
@@ -404,6 +430,23 @@ Note: The `task_type` for ion channel simulation execution is `ion_channel_model
 GET /api/obi-one/declared/task/<job-id>
 GET /api/obi-one/declared/task/<job-id>/stream
 ```
+
+### Output
+
+One SONATA report per recording, `<recording-name>.h5` (above, `current.h5`), plus `spikes.h5`:
+
+- `/report/All/data` — the recorded variable over time
+- `/report/All/mapping/time` — `[start, stop, dt]`
+
+Read the reports with `libsonata.ElementReportReader`. Under voltage clamp, `spikes.h5` only marks the clamp steps that cross the spike threshold.
+
+As a sanity check, Kv1.1 under an SEClamp staircase gives an outward `ik` that grows with depolarization and is slightly inward at -80 mV (EK ≈ -77 mV).
+
+---
+
+## Known Issues
+
+- **Requested `conductance` is not applied in ion channel model simulations** (platform bug, present in obi-one main and entitysdk main/0.22.2 on 2026-12-09). obi-one's staging passes `{<conductance_name>: value}`, but entitysdk's `create_hoc_file` only reads the key `"conductance"`, so the `.mod` default is used (for Kv1.1, 1e-5 instead of the requested 1e-3 S/cm²). A conductance sweep gives identical traces.
 
 ---
 

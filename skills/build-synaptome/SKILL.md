@@ -21,7 +21,7 @@ This is a launch-system-backed task. The flow is the standard obi-one scan → e
 
 1. **Generate the campaign** → `POST` to obi-one, which creates task-config entities in EntityCore
 2. **Find the child config ID** → `GET` EntityCore
-3. **Estimate cost** (optional) → `POST` to obi-one with the *child* config ID
+3. **Estimate cost** → `POST` to obi-one with the *child* config ID
 4. **Launch the job** → `POST` to obi-one with the *child* config ID → registers a Circuit
 
 ## Entity Model
@@ -63,9 +63,14 @@ The input is either an ME-model or an existing synaptome.
 
 ```
 GET /api/entitycore/memodel?authorized_project_id=<project-id>
+GET /api/entitycore/memodel?authorized_public=true&search=<text>
 ```
 
-An ME-model bundles a morphology and an e-model (`morphology_id`, `emodel_id`). Its morphology must have a `subject` — the build fails to register the Circuit without one.
+The first lists the project's own ME-models only; use the second for public ones.
+
+An ME-model bundles a morphology and an e-model, returned nested as `morphology.id` and `emodel.id`. Its morphology must have a `subject` — the build fails to register the Circuit without one. The nested morphology does not carry it; check with `GET /api/entitycore/cell-morphology/{morphology-id}`.
+
+Its e-model's hoc template must define `synlist` and `synHelperList`, or the synaptome builds but its simulation fails on neurodamus. On production (2026-12-09) 45 public e-models lack them, among them the 40 `EM__sscxrat__…` e-models; see [[synaptome-simulation-api]], "Known issue". Check the e-model's `neuron_hoc` asset for `synHelperList` before building.
 
 **Synaptome** (a single-neuron Circuit, for example one built here earlier, or a cell extracted from a circuit with its synapses):
 
@@ -97,17 +102,23 @@ GET /api/entitycore/circuit?authorized_project_id=<project-id>&scale=single
     "me_model": { "type": "MEModelFromID", "id_str": "<memodel-uuid>" }
   },
   "synaptic_models": {
-    "excitatory": { "type": "<SynapticModel>", "...": "..." }
+    "excitatory": { "type": "ExcitatoryTsodyksMarkramSynapticModel" }
   },
   "distributions": {},
   "morphology_locations": {
-    "apical_random": { "type": "<MorphologyLocations>", "...": "..." }
+    "apical_random": {
+      "type": "RandomGroupedMorphologyLocations",
+      "section_types": [4],
+      "number_of_locations": 20,
+      "n_groups": 5,
+      "random_seed": 1
+    }
   },
   "synapse_groups": {
     "exc_group": {
       "type": "SynapticModelPlacer",
-      "synaptic_model": { "block_dict_name": "synaptic_models", "block_name": "excitatory" },
-      "placement_strategy": { "block_dict_name": "morphology_locations", "block_name": "apical_random" }
+      "synaptic_model": { "type": "SynapticModelReference", "block_dict_name": "synaptic_models", "block_name": "excitatory" },
+      "placement_strategy": { "type": "MorphologyLocationsReference", "block_dict_name": "morphology_locations", "block_name": "apical_random" }
     }
   }
 }
@@ -122,11 +133,15 @@ The four dictionaries compose the synaptome:
 | `morphology_locations` | Synapse groups | Reusable placement strategies (where synapses land on the morphology) |
 | `synapse_groups` | Synapse groups | Each `SynapticModelPlacer` ties one synaptic model to one placement strategy |
 
+**Synaptic models:** `ExcitatoryTsodyksMarkramSynapticModel` or `InhibitoryTsodyksMarkramSynapticModel`. Every parameter field (`conductance_distribution`, `u_syn`, `decay_time`, `delay_distribution`, …) is an optional reference to a `distributions` block; left out or `null`, obi-one fills it from the model's defaults, so the bare `{"type": …}` above is a complete model.
+
+**Placement strategies** (`morphology_locations`): `RandomMorphologyLocations`, `RandomGroupedMorphologyLocations`, `ClusteredMorphologyLocations`, `ClusteredGroupedMorphologyLocations`, `PathDistanceMorphologyLocations`, `ClusteredPathDistanceMorphologyLocations`, `ExplicitMorphologyLocations`. `section_types` uses SWC codes: `1` soma, `2` axon, `3` basal dendrite, `4` apical dendrite. The example places 20 synapses on the apical tree in 5 groups, i.e. from 5 presynaptic neurons.
+
 **Placement strategy → presynaptic neurons:** the number of locations produced by a placement strategy equals the number of synapses. Each *location group* becomes a distinct presynaptic (virtual) neuron — so a grouped strategy (e.g. Random Grouped Morphology Locations) controls how many presynaptic neurons the synapses come from; a strategy without grouping places all synapses from a single presynaptic neuron.
 
 ### Response
 
-`200 OK` with the **campaign ID** as a plain string. See [[parameter-scan]] for lists-become-dimensions and the campaign-vs-config distinction.
+`200 OK` with the **campaign ID** as a JSON string (`"<uuid>"`, quotes included): read it with `r.json()`, not `r.text`. See [[parameter-scan]] for lists-become-dimensions and the campaign-vs-config distinction.
 
 ## Step 2: Find the Child Config ID
 
@@ -134,13 +149,15 @@ The four dictionaries compose the synaptome:
 GET /api/entitycore/task-config?task_config_type=circuit_single_build__config&task_config_generator_id=<campaign-id>
 ```
 
-## Step 3: Estimate Cost (optional)
+## Step 3: Estimate Cost
 
 **Endpoint:** `POST /api/obi-one/declared/task/estimate`
 
 ```json
 { "task_type": "circuit_single_build", "config_id": "<child-config-uuid>" }
 ```
+
+The example above (20 synapses, 5 groups) was estimated at 1 credit. Show the user the estimated cost and get their go-ahead before launching (see [[parameter-scan]]).
 
 ## Step 4: Launch the Job
 
@@ -151,6 +168,8 @@ GET /api/entitycore/task-config?task_config_type=circuit_single_build__config&ta
 ```
 
 **Response:** `{ task_type, config_id, activity_id, job_id }`.
+
+A 500 `"Failed to submit task job"` means no job was created (the execution task-activity is left in `error`); see [[parameter-scan]], section "When /task/launch returns 500" (`#when-tasklaunch-returns-500`).
 
 ## Step 5: Monitor and Collect the Output
 
@@ -163,7 +182,9 @@ On success, the task registers a **Circuit** (single-cell synaptome). Find it vi
 GET /api/entitycore/circuit?authorized_project_id=<project-id>
 ```
 
-The synaptome Circuit has `has_electrical_cell_models = true`, `number_neurons = 1` (plus virtual presynaptic neurons), and `target_simulator = NEURON`.
+When the build ran with the sandbox method from [[parameter-scan]], there is no execution activity: the new Circuit id is in the run log, on the line `Output Circuit ID: <uuid>`.
+
+The synaptome Circuit has `has_electrical_cell_models = true`, `number_neurons = 1` (plus virtual presynaptic neurons), and `target_simulator = NEURON`, with `scale = single` and the assets `sonata_circuit` and `compressed_sonata_circuit`. The example above gives 20 synapses from 5 virtual source nodes.
 
 With a synaptome as input, the new Circuit is registered as a child of it (derivation type `circuit_rewiring`), with the input's build category, subject and brain region. The input synaptome is not changed.
 
@@ -224,4 +245,4 @@ Do **not** log endpoints, campaign-vs-config ID mechanics, cost estimates, job p
 
 - **Entities** — `https://{domain}/app/entity/{id}`. Link the input ME-model and the output synaptome Circuit; link id cells in the provenance table.
 - **Sandbox files** — placement figures and summaries: take the `download_url` from `{obi}:get-sandbox-download-url` and swap `/files/` for `/lab/tree/`, keeping the rest of the path.
-- **Launched campaigns** — synaptome building lives under the **Build** activity: `https://{domain}/app/virtual-lab/{vlab_id}/{project_id}/workflows?tactivity=build&ttype=circuit_single_build_campaign`.
+- **Launched campaigns** — synaptome building lives under the **Build** activity: `https://{domain}/app/virtual-lab/{vlab_id}/{project_id}/workflows?tactivity=build&ttype=build_synaptome_campaign`.
