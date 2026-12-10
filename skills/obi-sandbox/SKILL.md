@@ -65,7 +65,7 @@ The pattern:
    print("started pid", p.pid)
    ```
 
-   `start_new_session=True` keeps the job alive after the call returns. A plain `nohup … &` from `execute-shell` is killed when the call ends, often before it has even created its log, and a command ending in `&` is refused when a `kernel` is given. If you must use `execute-shell`, put the job on one line and wait a second before returning: `nohup python code/run.py > results/<run>/run.log 2>&1 & sleep 1; echo "started pid $!"` (note that `cd X && nohup … &` sends the `cd` to the background too).
+   `start_new_session=True` keeps the job alive after the call returns. A plain `nohup … &` from `execute-shell` is killed when the call ends, often before it has even created its log, and `execute-shell` refuses any command ending in `&` outright with "Background processes not supported" — it always runs through the kernel's IPython shell escape, named or default, which rejects a trailing `&` regardless. If you must use `execute-shell`, put the job on one line and wait a second before returning: `nohup python code/run.py > results/<run>/run.log 2>&1 & sleep 1; echo "started pid $!"` (note that `cd X && nohup … &` sends the `cd` to the background too).
 
    Have the script print a clear sentinel (e.g. a final `print("DONE")`) and write its real outputs under the topic directory, so completion is unambiguous.
 
@@ -81,7 +81,7 @@ Things to keep in mind:
 
 - **The kernel and filesystem persist between calls**, so a backgrounded job survives the tool call that started it. `/home/jovyan` is the durable place to write (shared per user); `/tmp` is per-pod and can vanish on a cold start.
 - **A timed-out foreground call is not a failure to retry.** Its code keeps running and its kernel stays busy (`list-kernels` shows it): the next call to the default kernel runs in a temporary kernel without your variables, and a named kernel refuses until it is free. Re-issuing the work starts a *second* run — over the same output paths — which for tasks with "output already exists" guards then errors confusingly. Inspect the log/output first; stop the stray run with `interrupt-kernel` if needed.
-- **Keep the launching call itself short.** Do setup (writing the script, staging inputs) in their own quick calls; the call that starts the long job should do little more than `nohup … &`.
+- **Keep the launching call itself short.** Do setup (writing the script, staging inputs) in their own quick calls; the call that starts the long job should do little more than launch it and return.
 - **Poll on a sensible cadence**, and surface progress from the log to the user rather than sitting silent. Consider having the script emit progress lines it can tail.
 - **`OBI_ACCESS_TOKEN` expires an hour after the sandbox starts** and is not refreshed by new calls or new kernels, so a job that calls OBI APIs must finish before then; check the token's `exp` claim first (see [[obi-sandbox-auth]]).
 - **Redirect state that needs the environment** (`OBI_VLAB_ID`, `OBI_PROJECT_ID`, tokens) is read at launch time; if you background a job in a redirected project, pass the same `vlab_id`/`project_id` (and `sandbox_number`) on the launching call so it runs in the intended pod.
