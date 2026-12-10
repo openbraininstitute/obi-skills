@@ -42,7 +42,7 @@ Read from the environment, never from memory. See [[virtual-lab-manager-api]] an
 ## Pre-requisite: Find the Circuit and its Edge Population
 
 ```
-GET /api/entitycore/circuit?project_id=<project-id>
+GET /api/entitycore/circuit?authorized_project_id=<project-id>   # your project; use authorized_public=true for public data
 ```
 
 A circuit may have several edge populations. If it has exactly one, extraction picks it automatically; if it has more than one, you **must** name the population — otherwise the task raises an error.

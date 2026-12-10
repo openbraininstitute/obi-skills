@@ -1,6 +1,7 @@
 ---
 name: virtual-lab-manager-api
-description: Virtual labs and projects on the OBI (Open Brain Institute) platform — the workspace every piece of work belongs to and every credit is charged against. Covers how the current virtual lab/project is decided and how to target a different one (get-default-virtual-lab-and-project, list-virtual-labs-and-projects, the optional vlab_id/project_id arguments on the sandbox tools), what is and is not shared between per-project sandboxes (the home directory is shared per user; /tmp, kernel state and entity-asset mounts are not), how to run work longer than the ~30 s execute-python/execute-shell tool-call timeout as a background process and poll for it, and the virtual-lab-manager REST API for creating a project and transferring credits between a lab and its projects. Read it whenever the user asks where they are, wants to work somewhere else, asks about credits or budget, wants a new project, runs any long or open-ended code in the sandbox, or when a tool reports that no workspace could be determined.
+description: >-
+  Virtual labs and projects on the OBI (Open Brain Institute) platform: the workspace all work belongs to and credits are charged against. Covers how the current lab/project is chosen and how to switch, what per-project sandboxes share, running code longer than the ~30 s execute-python/execute-shell timeout as a polled background process, and the REST API for creating projects and transferring credits. Use when the user asks where they are, wants another workspace or a new project, asks about credits or budget, runs long sandbox code, or a tool reports no workspace.
 license: Apache-2.0
 ---
 
@@ -50,10 +51,10 @@ Three rules:
 
 | | Scope | Notes |
 |---|---|---|
-| `/home/jovyan` (`~`) | **Per user — shared** | Your files, notebooks, and `pip install --user` packages in `~/.local` are visible from every project |
+| `/home/jovyan` (`~`) | **Per user — shared** | Your files, notebooks, and user-level Python packages in `~/.local` are visible from every project |
 | `/tmp` and the rest of the container filesystem | Per project | A file in `/tmp` under project A does not exist under project B |
 | Running kernel state (Python variables, imports, loaded data) | Per kernel (so also per project and per sandbox) | `execute-python` under B starts a fresh kernel; variables defined under A raise `NameError`. See [[obi-sandbox]] |
-| Packages installed into the container (`apt`, conda, plain `pip` into `/opt/conda`) | Per project | Reinstall, or install with `--user` so it lands in shared `~/.local` |
+| Packages added to the container's system or conda environment | Per project | Reinstall in each project, or use a user-level install so it lands in shared `~/.local` |
 | `/data/aws_s3_internal/private/{vlab}/{project}` | Per project | Only the **current** project's entity assets are mounted. Switching project makes A's assets invisible, so `entitysdk`'s local-store fast path falls back to network downloads |
 | `/data/aws_s3_open`, `/data/aws_s3_internal/public`, `/home/shared_data` | Global, read-only | Same everywhere |
 
