@@ -261,7 +261,7 @@ Before launching, in this order:
 1. **Estimate and ask.** Show the user the estimated cost and get their go-ahead, as for any launch.
 2. **Offline-access consent.** Optimization always runs on cluster resources, so follow [[obi-sandbox-auth]], Trigger 3: show the consent link, wait for the user to confirm they completed it, check `/v1/offline-token-id`, and launch with a token minted from that offline id. Without consent, launch returns 500 "Failed to submit task job" even when other launches work.
 
-If launch still returns 500 "Failed to submit task job" after consent, follow [[parameter-scan]], section "When /task/launch returns 500" (`#when-tasklaunch-returns-500`). Its sandbox method works for both `efeature_extraction` and `emodel_optimization`. It records no activity: the new entity ids are in the run log. Its `if __name__ == "__main__":` guard matters here, because calibration re-imports the runner; without it the EModel, MEModel and TaskResult are registered twice.
+If launch still returns 500 "Failed to submit task job" after consent, follow [[parameter-scan]], section "When /task/launch returns 500" (`#when-tasklaunch-returns-500`).
 
 ### Step 5: Monitor and Collect
 

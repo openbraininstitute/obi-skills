@@ -214,7 +214,20 @@ Then extract with `tar -xzf circuit.tar.gz -C <dest>/` and inspect the extracted
 
 ## Configuring and running a simulation (obi-one)
 
-The obi-one API drives simulations via a config object → validate → generate-grid → estimate → launch → poll pipeline. Prefer calling these existing obi-one endpoints over reimplementing simulation logic from scratch in a sandbox — obi-one's `CircuitSimulationScanConfig` is the supported, reproducible path. For a standalone `MEModel` instead of a `Circuit`, the equivalent type is `MEModelSimulationScanConfig` (`initialize.circuit` takes an ME-model ID; `stimuli`/`recordings`/`neuronal_manipulations` follow the same dict-of-blocks shape) — its generate endpoint is `/generated/me-model-simulation-scan-config-generate-grid`. On the platform, obi-one runs circuit simulations with neurodamus through launch-system: `circuit_simulation` resolves to `circuit_simulation_neurodamus_machine` for ≤ 20 neurons and `circuit_simulation_neurodamus_cluster` above (see [Estimate and launch](#list-simulations-in-a-campaign-estimate-and-launch)).
+The obi-one API drives simulations via a config object → validate → generate-grid → estimate → launch → poll pipeline. Prefer calling these existing obi-one endpoints over reimplementing simulation logic from scratch in a sandbox — obi-one's `CircuitSimulationScanConfig` is the supported, reproducible path. For a standalone `MEModel` instead of a `Circuit`, the equivalent type is `MEModelSimulationScanConfig` (`initialize.circuit` takes an ME-model ID; `stimuli`/`recordings`/`neuronal_manipulations` follow the same dict-of-blocks shape) — its generate endpoint is `/generated/me-model-simulation-scan-config-generate-grid`.
+
+**The platform simulates circuits with four simulators: NEURON (Neurodamus), NEST, Brian2 and inait.** Pick the scan config from the circuit's `target_simulator` field (`GET /circuit/{id}`; filterable with `target_simulator=` on `GET /circuit`). Never tell the user a circuit can't be simulated because of its simulator before checking this table; if in doubt, look for the generate endpoint in the obi-one OpenAPI spec.
+
+| `target_simulator` | Scan config `type` | Generate endpoint (`/generated/...`) | `circuit_simulation` resolves to |
+|---|---|---|---|
+| `NEURON`, `CORENEURON` | `CircuitSimulationScanConfig` | `circuit-simulation-scan-config-generate-grid` | `circuit_simulation_neurodamus_machine` (≤ 20 neurons) or `..._cluster` (above) |
+| `NEST` (simplified point-neuron circuits) | `NestCircuitSimulationScanConfig` | `nest-circuit-simulation-scan-config-generate-grid` | `circuit_simulation_nest_machine` |
+| `Brian2` | `Brian2CircuitSimulationScanConfig` | `brian-2-circuit-simulation-scan-config-generate-grid` | `circuit_simulation_brian2_machine` |
+| `LearningEngine` (inait) | `LearningEngineCircuitSimulationScanConfig` | `learning-engine-circuit-simulation-scan-config-generate-grid` | `circuit_simulation_inait_machine` |
+
+Whatever the simulator, launch each simulation with `task_type: "circuit_simulation"` (see [Estimate and launch](#list-simulations-in-a-campaign-estimate-and-launch)); obi-one picks the machine from the generated config's `target_simulator`.
+
+**NEST and Brian2 simulations run as a single-node job on one machine, whatever the circuit size.** There is no cluster variant, so they never need offline consent, and each simulation is charged one flat price rather than by neuron count (an 8-neuron NEST or Brian2 simulation was estimated at 20 credits on staging, 2026-12-11). The NEST machine has 8 GB of memory, which is why NEST recordings are capped (see below).
 
 > **`scale=single` circuits are synaptomes — use [[synaptome-simulation-api]], not `CircuitSimulationScanConfig`.** A synaptome is registered as a `Circuit`, but the generic config here produces a campaign that runs yet won't open in the UI. Route off `scale`: `single` → [[synaptome-simulation-api]]; all other scales → `CircuitSimulationScanConfig` below.
 
@@ -288,6 +301,48 @@ config["recordings"]["soma_voltage"]["neuron_set"] = ref("pair")
 
 Then look for postsynaptic PSPs a few ms after each presynaptic spike. Expect 0.1–1 mV EPSPs, with failures.
 
+#### Point-neuron circuits (NEST, Brian2)
+
+A simplified circuit (see the circuit simplification workflow) has `nest_point` or `brian2_point` populations plus `virtual` populations for its projections, and no morphologies. Its scan config has the same blocks as above, with these differences:
+
+- `type` is `NestCircuitSimulationScanConfig` (or `Brian2CircuitSimulationScanConfig`), and `initialize.type` is `"<that type>.Initialize"`.
+- Neuron sets are point-neuron sets: reference them with `PointNeuronSetReference` (`VirtualNeuronSetReference` for spike sources), and define them as `AllPointNeurons`, `PointPopulationIDNeuronSet`, `PointPopulationNeuronSet`, `PointPopulationPropertyNeuronSet` or `PointPopulationPredefinedNeuronSet`. A `Biophysical...` set is rejected.
+- NEST stimuli: `ConstantCurrentClampSomaticStimulus`, `LinearCurrentClampSomaticStimulus`, `MultiPulseCurrentClampSomaticStimulus`, `SimulationDtSinusoidalCurrentClampSomaticStimulus`, and the spike stimuli (e.g. `SinusoidalPoissonSpikeStimulus`, `FullySynchronousSpikeStimulus`), which replay spikes from the virtual populations. Amplitudes are in nA, as for NEURON. Brian2 adds `Brian2DirectPoissonStimulus`.
+- NEST recordings: `SomaVoltageRecording` or `TimeWindowSomaVoltageRecording`, with `dt` a multiple of 0.025 ms. **Without a `neuron_set`, a recording covers every point neuron**, and a NEST job can hold at most 40 million samples (neurons × frames); generate-grid refuses more. Record a small neuron set or use a coarse `dt`.
+- Brian2 recordings: `SimulationDtSomaVoltageRecording` or `SimulationDtTimeWindowSomaVoltageRecording`. They have no `dt` field and record every simulation step; `SomaVoltageRecording` is rejected.
+- Point-neuron nodes have no `threshold_current`, so the "1.5–2× threshold" rule above does not apply. Their model parameters (`C_m`, `g_L`, `E_L`, `V_th`, …) are node attributes in the circuit. On staging, 0.5 nA for 600 ms made L5/L6 cells fire repeatedly in both a LIF (`iaf_psc_alpha`) and an AdEx (`aeif_cond_alpha`) circuit; check the spike counts and adjust.
+- Voltage traces from NEST show no spike peaks: a point neuron resets at threshold, so the trace tops out near `V_th`. Brian2 AdEx traces rise towards `V_peak` before the reset. Use `spikes.h5` for spike times.
+
+```python
+def make_nest_config(circuit_id, campaign_name, amplitude=0.5):
+    return {
+        "type": "NestCircuitSimulationScanConfig",
+        "info": {"campaign_name": campaign_name, "campaign_description": "..."},
+        "initialize": {
+            "type": "NestCircuitSimulationScanConfig.Initialize",
+            "circuit": {"type": "CircuitFromID", "id_str": circuit_id},
+            "simulation_length": 1000.0,
+            "v_init": -70.0,
+            "random_seed": 1,
+        },
+        "neuron_sets": {
+            "recorded": {"type": "PointPopulationIDNeuronSet", "population": "<nest_point population>",
+                         "neuron_ids": {"type": "NamedTuple", "name": "recorded", "elements": [0, 1, 2]}},
+        },
+        "stimuli": {
+            "current_step": {"type": "ConstantCurrentClampSomaticStimulus",
+                             "amplitude": amplitude, "duration": 600.0, "timestamp_offset": 200.0},
+        },
+        "recordings": {
+            "soma_voltage": {"type": "SomaVoltageRecording", "dt": 0.1,
+                             "neuron_set": {"type": "PointNeuronSetReference",
+                                            "block_dict_name": "neuron_sets", "block_name": "recorded"}},
+        },
+    }
+```
+
+Generate with the endpoint from the table above (`/generated/nest-circuit-simulation-scan-config-generate-grid`), then list, estimate and launch exactly as below.
+
 ### Validate, then smoke-test generate
 
 ```python
@@ -354,7 +409,11 @@ Take it from the `download_url` returned by `{obi}:get-sandbox-download-url` —
 
 ### List simulations in a campaign, estimate, and launch
 
-The children of a simulation campaign are `Simulation` entities, not task-configs — list them by `simulation_campaign_id`. Estimate and launch each simulation id with `task_type: "circuit_simulation"`; obi-one resolves it from the circuit's neuron count (≤ 20 → `circuit_simulation_neurodamus_machine`, e.g. 10 credits for a pair or a 10-cell circuit; > 20 → the cluster variant, which needs offline consent first, see [[obi-sandbox-auth]]). Estimating with the **campaign** id returns a 500.
+**Do the token exchange in [[obi-sandbox-auth]] (Trigger 1) before launching — best at session start.** Without it no login token is stored for the session and every launch fails, whatever the simulator (staging, 2026-12-11: a NEST launch returned 500, then 200 right after the exchange).
+
+The children of a simulation campaign are `Simulation` entities, not task-configs — list them by `simulation_campaign_id`. Estimate and launch each simulation id with `task_type: "circuit_simulation"`, whatever the simulator; obi-one resolves it from the simulator and, for NEURON, the circuit's neuron count (≤ 20 → `circuit_simulation_neurodamus_machine`, e.g. 10 credits for a pair or a 10-cell circuit; > 20 → the cluster variant, which needs offline consent first, see [[obi-sandbox-auth]]; NEST, Brian2 and inait → their own machine task, see the [table](#configuring-and-running-a-simulation-obi-one)). Estimating with the **campaign** id returns a 500.
+
+**This is the only launch route for a circuit simulation campaign; it is the one the web app uses.** Do not launch through `small-scale-simulator` endpoints such as `/circuit/simulation/run-batch`: they serve the web app's interactive viewers, not campaigns, and a failure there says nothing about the config.
 
 ```python
 base_ec = f"{host}/api/entitycore"
@@ -376,8 +435,7 @@ for sim_id in simulation_ids:
     print(launched.status_code, launched.text[:300])       # → {task_type, config_id, activity_id, job_id}
 ```
 
-A launch 500 `"Failed to submit task job"` is an auth problem (no stored login token for your session), not a config error — see [[parameter-scan]], section "When /task/launch returns 500" (`#when-tasklaunch-returns-500`). Results of the sandbox method described there are found the same way as below.
-
+A launch 500 `"Failed to submit task job"` is the missing token exchange above, not a config error — see [[parameter-scan]], section "When /task/launch returns 500" (`#when-tasklaunch-returns-500`).
 ### Poll until done
 
 ```python
@@ -389,13 +447,13 @@ for e in resp.json().get("data", []):   # one per launch attempt
     print(f"status={e['status']}  ended={e.get('end_time')}  generated={len(e.get('generated') or [])}")
 ```
 
-Call this repeatedly (as separate calls, not in a loop with `time.sleep()` — many sandbox execution environments cap a single call at ~30s, and a `sleep(20)` will hit that) until one execution has status `done`. A simulation can have several executions: failed launch attempts leave `status: error` executions with empty `generated`. A 9-neuron, 1000ms simulation typically takes 3–10 minutes wall-clock.
+Call this repeatedly (as separate calls, not in a loop with `time.sleep()` — many sandbox execution environments cap a single call at ~30s, and a `sleep(20)` will hit that) until one execution has status `done`. A simulation can have several executions: failed launch attempts leave `status: error` executions with empty `generated`. A 9-neuron, 1000ms NEURON simulation typically takes 3–10 minutes wall-clock; an 8-neuron, 1000 ms NEST simulation took 15 s to 1 min on staging, and a Brian2 one about 2 min including about 1 min queued.
 
 ---
 
 ## Simulation outputs
 
-Once execution completes, results are stored as `simulation-result` entities linked to the `done` execution's `generated` field — not on the simulation itself. This holds for the sandbox method too (see [[parameter-scan]]):
+Once execution completes, results are stored as `simulation-result` entities linked to the `done` execution's `generated` field — not on the simulation itself:
 
 ```python
 resp = requests.get(f"{base_ec}/simulation-execution", headers=headers,
@@ -441,8 +499,10 @@ What you do with these arrays (plotting, statistics) is presentation/analysis, n
 
 ## Known Issues (as of 2026-12, staging and production)
 
+- **NEST, Brian2 and inait circuits are supported**, each with its own scan config and generate endpoint; see the [simulator table](#configuring-and-running-a-simulation-obi-one). Check the circuit's `target_simulator` before saying a simulation can't be run.
+- **A launch 500 is not a bad config.** `/declared/task/launch` returning 500 "Failed to submit task job" almost always means the token exchange in [[obi-sandbox-auth]] was skipped: do it and launch again (see [Estimate and launch](#list-simulations-in-a-campaign-estimate-and-launch)). Each failed attempt leaves a `simulation-execution` with `status: error`; ignore those once a later one is `done`. Never switch to another endpoint to work around it.
 - **`scale=single` circuits use the synaptome endpoint, not this one** — a `CircuitSimulationScanConfig` campaign for one runs but won't open in the UI, and `/config-validation/validate` won't catch it. See [[synaptome-simulation-api]] and the routing note above.
-- **`neuron_set` must be a `BiophysicalNeuronSetReference`** to a block in the top-level `neuron_sets` dict (verified on prod 2026-12-08, generate-grid 200, config gets `"node_set": "<block>"`). The deprecated `NeuronSetReference` passes `/config-validation/validate` but fails `generate-grid` with 422. Never put an inline neuron set in a stimulus or recording.
+- **`neuron_set` must be a `BiophysicalNeuronSetReference`** (NEURON circuits; point-neuron circuits use `PointNeuronSetReference`, see [Point-neuron circuits](#point-neuron-circuits-nest-brian2)) to a block in the top-level `neuron_sets` dict (verified on prod 2026-12-08, generate-grid 200, config gets `"node_set": "<block>"`). The deprecated `NeuronSetReference` passes `/config-validation/validate` but fails `generate-grid` with 422. Never put an inline neuron set in a stimulus or recording.
 - **Use the `cell-a` API host.** `https://openbraininstitute.org/api/...` 302-redirects to `www.`, and `requests` drops the `Authorization` header on that redirect → 401.
 - **No `delay` field on `ConstantCurrentClampSomaticStimulus`.** Use `timestamp_offset` (ms) instead; `delay` causes a 422 `extra_forbidden` error.
 - **Poll with `used__id`, not `simulation_id`.** The correct EntityCore query param on `/simulation-execution` is `used__id=<sim_id>`. The wrong name silently returns all records with `sim_id=None` rather than erroring.
