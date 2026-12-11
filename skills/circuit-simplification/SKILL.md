@@ -1,6 +1,6 @@
 ---
 name: circuit-simplification
-description: Guide for simplifying a biophysically detailed SONATA circuit via the obi-one and EntityCore REST APIs — reducing its neurons to single compartments, reduced morphologies, or point neurons (LIF, AdEx, Izhikevich, GLIF, GIF) while keeping its connectivity — and registering the result as a new Circuit for NEURON, NEST, or Brian2. Use when the user wants a cheaper or point-neuron version of a circuit, to convert a detailed circuit for NEST or Brian2, or to reduce morphologies before simulating.
+description: Guide for simplifying a biophysically detailed SONATA circuit via the obi-one and EntityCore REST APIs — reducing its neurons to single compartments, reduced morphologies, or point neurons (LIF, AdEx, Izhikevich, GLIF, GIF, fitted Rössert GIF) while keeping its connectivity — and registering the result as a new Circuit for NEURON, NEST, or Brian2. Use when the user wants a cheaper or point-neuron version of a circuit, to convert a detailed circuit for NEST or Brian2, or to reduce morphologies before simulating.
 license: Apache-2.0
 ---
 
@@ -68,7 +68,7 @@ Simplification works on **biophysical** neurons: pick a circuit with `has_morpho
 
 ### Check the parent before offering an algorithm
 
-Two properties of the parent rule algorithms out, and a job that hits either fails only after launch. Check both, without staging the circuit, and offer only the algorithms that pass.
+Two properties of the parent rule algorithms out. Check both, without staging the circuit, and offer only the algorithms that pass.
 
 **Morphologies, for NeuronReduce and NEAT.** `NeuronReduceAlgorithm` and `NeatReductionAlgorithm` read one morphology file per cell (SWC, ASC or H5) from the population's `morphologies_dir`. Many circuits on the platform keep their morphologies only in a merged HDF5 file (`alternate_morphologies` → `h5v1`) and leave `morphologies_dir` empty. On those, both algorithms fail at launch, after the estimate. The other algorithms work with either layout.
 
@@ -82,13 +82,13 @@ GET /api/entitycore/circuit/<parent-circuit-uuid>/assets/<asset-id>/download?ass
 
 For each biophysical node population, `networks.nodes[].populations.<name>.morphologies_dir`, or `components.morphologies_dir` when the population has none, must be a non-empty path. If it is empty, don't offer NeuronReduce or NEAT for this circuit.
 
-**E-types, for the other seven.** `SingleCompartmentAlgorithm` and the six point-neuron algorithms take each cell's model from a built-in table of the 11 nbS1 e-types: `bAC`, `bIR`, `bNAC`, `bSTUT`, `cACint`, `cADpyr`, `cIR`, `cNAC`, `cSTUT`, `dNAC`, `dSTUT`. If a biophysical cell has another e-type, or none, they fail after launch, and the job is still charged. NeuronReduce and NEAT don't use the table.
+**E-types, for single compartment and the point neurons.** `SingleCompartmentAlgorithm` and the six point-neuron algorithms take each cell's model from a built-in table of the 11 nbS1 e-types: `bAC`, `bIR`, `bNAC`, `bSTUT`, `cACint`, `cADpyr`, `cIR`, `cNAC`, `cSTUT`, `dNAC`, `dSTUT`. Only the cells to simplify count: the target neuron set, or every biophysical cell without one. If one of them has another e-type, or none, the cost estimate refuses the config (see Step 3). NeuronReduce, NEAT and the two Rössert algorithms don't use the table.
 
 ```
 GET /api/obi-one/declared/mapped-circuit-properties/<parent-circuit-uuid>
 ```
 
-`BiophysicalNeuronalPopulation` lists the biophysical populations, and `NodePropertyUniqueValuesByPopulation.<population>.etype` the e-types of each. If one of them is not in the table, don't offer these seven algorithms for this circuit. The endpoint lists only properties stored as categories (`@library`) with at most 25 values, and small populations often store `etype` as plain strings. For a population with no `etype` there, read its node file: download it as above, with `asset_path` set to the population's `nodes_file` relative to the circuit directory (e.g. `S1nonbarrel_neurons/nodes.h5`). The e-types are in `nodes/<population>/0/etype`, as strings or as indices into `nodes/<population>/0/@library/etype`.
+`BiophysicalNeuronalPopulation` lists the biophysical populations, and `NodePropertyUniqueValuesByPopulation.<population>.etype` the e-types of each. If one of them is not in the table, don't offer these seven algorithms for the whole circuit; `SingleCompartmentAlgorithm` still works with a target neuron set that leaves those cells out. The endpoint lists only properties stored as categories (`@library`) with at most 25 values, and small populations often store `etype` as plain strings. For a population with no `etype` there, read its node file: download it as above, with `asset_path` set to the population's `nodes_file` relative to the circuit directory (e.g. `S1nonbarrel_neurons/nodes.h5`). The e-types are in `nodes/<population>/0/etype`, as strings or as indices into `nodes/<population>/0/@library/etype`.
 
 If neither check passes, no algorithm can simplify this circuit: tell the user.
 
@@ -101,28 +101,33 @@ The `algorithm` block selects the model. Its `type` is the block name in the fir
 | `SingleCompartmentAlgorithm` (default) | One compartment per cell, synapses moved to the soma, dendritic filtering kept by fitted correction filters; active and passive properties kept, from the simplified e-model of the cell's e-type | NEURON | ✓ |
 | `NeuronReduceAlgorithm` | Each dendritic subtree reduced to an equivalent cylinder (Amsalem et al. 2020); synapses remapped by transfer impedance | NEURON | — |
 | `NeatReductionAlgorithm` | *Experimental.* Dendrites reduced analytically to a few compartments (NEAT) | NEURON | — |
-| `LifNestAlgorithm` | Leaky integrate-and-fire (`iaf_psc_alpha`) | NEST | — |
+| `RossertDetailedAlgorithm` | Stage 1 of Rössert et al. 2017: cells stay detailed; every afferent synapse moves to the soma with a correction filter fitted on the detailed cell | NEURON | ✓ |
+| `RossertGifAlgorithm` | Stage 2 of Rössert et al. 2017: each cell becomes a GIF point neuron fitted to its own detailed cell's somatic traces, with the same filtered soma synapses | NEURON | ✓ |
+| `LifNestAlgorithm` | Leaky integrate-and-fire (`iaf_cond_alpha`) | NEST | — |
 | `AdexNestAlgorithm` | Adaptive exponential integrate-and-fire (`aeif_cond_alpha`) | NEST | — |
 | `AdexBrian2Algorithm` | Adaptive exponential integrate-and-fire | Brian2 | — |
 | `IzhikevichNestAlgorithm` | Izhikevich (`izhikevich`) | NEST | — |
-| `GlifNestAlgorithm` | Generalized LIF (`glif_psc`), GLIF3 by default | NEST | — |
+| `GlifNestAlgorithm` | Generalized LIF (`glif_cond`), GLIF3 by default | NEST | — |
 | `GifNestAlgorithm` | Generalized integrate-and-fire (`gif_cond_exp`) | NEST | — |
 
 Tell the user what each choice keeps and loses:
 
-- **Point-neuron models are not fitted to the detailed cells.** Capacitance, reset, refractory and adaptation parameters come from literature templates. Input resistance, resting potential and a rheobase-derived threshold are those of the cell's e-type in the built-in table, not the cell's own; only the synaptic kinetics come from the circuit. Izhikevich doesn't use input resistance or resting potential at all: it takes a preset firing pattern per e-type.
-- **Point-neuron models are AMPA-only:** the NMDA component of excitatory synapses (about 40% of excitatory charge at rest) is not represented.
-- **Point-neuron models have no morphology:** no dendritic filtering, no synapse locations.
-- `SingleCompartmentAlgorithm` keeps the most biophysics and is the most expensive: fitting the filters runs NEURON simulations of the detailed cells.
-- `NeuronReduceAlgorithm` and `NeatReductionAlgorithm` need the morphologies as individual files, and the other seven need every biophysical cell to have one of the 11 nbS1 e-types: check the parent first (see above).
+- **The NEST and Brian2 point-neuron models are not fitted to the detailed cells.** Capacitance, reset, refractory and adaptation parameters come from literature templates. Input resistance, resting potential and a rheobase-derived threshold are those of the cell's e-type in the built-in table, not the cell's own; only the synaptic kinetics come from the circuit. Izhikevich doesn't use input resistance or resting potential at all: it takes a preset firing pattern per e-type.
+- **The NEST and Brian2 models are AMPA-only:** the NMDA component of excitatory synapses (about 40% of excitatory charge at rest) is not represented.
+- **The NEST and Brian2 models have no morphology:** no dendritic filtering, no synapse locations.
+- `RossertGifAlgorithm` is the only point-neuron model fitted cell by cell. `RossertDetailedAlgorithm` keeps the detailed cells and saves little run time: use it to check the synaptic correction before moving to `RossertGifAlgorithm`.
+- `SingleCompartmentAlgorithm` and the two Rössert algorithms fit filters, which with `filter_method: "timedomain"` runs NEURON simulations of the detailed cells: they are the most expensive.
+- `NeuronReduceAlgorithm` and `NeatReductionAlgorithm` need the morphologies as individual files, and single compartment and the point-neuron algorithms need the cells to simplify to have one of the 11 nbS1 e-types: check the parent first (see above).
 
-### SingleCompartmentAlgorithm options
+### Filter options (SingleCompartmentAlgorithm, RossertDetailedAlgorithm, RossertGifAlgorithm)
 
 | Field | Type | Default | Description |
 |---|---|---|---|
-| `filter_poles` | `int` | `1` | Exponential poles of each correction filter. Keep it at 1: the platform's simulations can't yet load the synapse models that filters with more poles need |
+| `filter_poles` | `int` | `1` | Exponential poles of each correction filter. Only 1 for now: the platform's simulations can't yet load the synapse models that filters with more poles need |
 | `filter_method` | `"timedomain"` \| `"impedance"` | `"timedomain"` | `timedomain` simulates the detailed cell; `impedance` is a much faster passive approximation |
 | `strict_filters` | `bool` | `true` | Fail the task when a filter cannot be computed, instead of using pass-through filters (no dendritic correction) |
+
+`RossertGifAlgorithm` also takes `failure_policy`, for cells whose GIF fit misses the quality thresholds: `"error"` (default) fails the task, `"etype_fallback"` gives the cell the median parameters of the fitted cells of its e-type, and `"report_only"` keeps the fit and flags it. The output's `gif_fit_report.json` records every fit.
 
 The other algorithms take no options.
 
@@ -176,7 +181,7 @@ Single-compartment simplification of the whole circuit:
 
 ### Simplifying only some neurons
 
-Only `SingleCompartmentAlgorithm` accepts a `target_neuron_set`; with any other algorithm the config is rejected. Add the set to `initialize` and define it in `neuron_sets`, e.g. the layer-5 excitatory cells:
+Only `SingleCompartmentAlgorithm`, `RossertDetailedAlgorithm` and `RossertGifAlgorithm` accept a `target_neuron_set`; with any other algorithm the config is rejected. The other neurons stay as they are in the output circuit. Add the set to `initialize` and define it in `neuron_sets`, e.g. the layer-5 excitatory cells:
 
 ```json
 "initialize": {
@@ -200,8 +205,6 @@ Only `SingleCompartmentAlgorithm` accepts a `target_neuron_set`; with any other 
 }
 ```
 
-> **Broken in sonata-simplify 0.4.1 and earlier:** a target set that selects only part of a population fails at launch, after the estimate, with `ValueError: zip() argument 2 is longer than argument 1`. Tell the user before launching one. Offer to simplify the whole circuit instead or, if the other neurons aren't needed, to extract the cells with [[circuit-extraction]] and simplify the extracted circuit.
-
 ### Response
 
 `200 OK` with the **campaign ID** as a plain string.
@@ -220,11 +223,14 @@ The response gives `cost` in credits and `parameters`: `count`, the number of ne
 
 | Tier | Algorithms |
 |---|---|
-| `circuit-simplification-small` | the point-neuron algorithms (NEST and Brian2) |
-| `circuit-simplification-medium` | `NeuronReduceAlgorithm`; `SingleCompartmentAlgorithm` with `filter_method: "impedance"` |
-| `circuit-simplification-large` | `SingleCompartmentAlgorithm` with `"timedomain"`; `NeatReductionAlgorithm` |
+| `circuit-simplification-small` | the NEST and Brian2 point-neuron algorithms; `RossertDetailedAlgorithm` with `filter_method: "impedance"` |
+| `circuit-simplification-medium` | `NeuronReduceAlgorithm`; `SingleCompartmentAlgorithm` and `RossertGifAlgorithm` with `"impedance"` |
+| `circuit-simplification-large` | the three filter algorithms with `"timedomain"`; `NeatReductionAlgorithm` |
 
-A target neuron set that selects no neuron fails here ("target neuron set resolved to 0 neurons").
+The estimate also checks the staged parent, before anything is reserved:
+
+- A target neuron set that selects no neuron fails ("target neuron set resolved to 0 neurons").
+- With single compartment or a point-neuron algorithm, cells to simplify whose e-type is not in the built-in table give `422` with "…has no simplified model for: <e-types>". Offer a target neuron set without them, or NeuronReduce or NEAT.
 
 ## Step 4: Launch the Job
 
@@ -237,15 +243,14 @@ Do the token exchange of [[obi-sandbox-auth]] before the first launch of the ses
 - **Poll:** `GET /api/obi-one/declared/task/<job-id>`
 - **Stream:** `GET /api/obi-one/declared/task/<job-id>/stream`
 
-On success a new **Circuit** is registered and listed in the execution activity's `generated` entities (`GET /api/entitycore/task-activity/<activity-id>`). It is named `<parent name>__<campaign name, spaces as dashes>__<algorithm>`, with the export model appended for NEST and Brian2 (e.g. `…__lif_nest_nest_iaf_psc_alpha`). Its `target_simulator` says which simulator runs it, and its description records the algorithm and the software versions used.
+On success a new **Circuit** is registered and listed in the execution activity's `generated` entities (`GET /api/entitycore/task-activity/<activity-id>`). It is named `<parent name>__<campaign name, spaces as dashes>__<algorithm>`, with the export model appended for NEST and Brian2 (e.g. `…__lif_nest_nest_iaf_cond_alpha`). Its `target_simulator` says which simulator runs it, and its description records the algorithm and the software versions used.
 
 On failure the job's `status` is `error`. Near the end of its `logs.stream`, an `ERROR` message "Task execution failed: …" holds the task's stderr, traceback included. Known causes:
 
 | Error in the logs | Cause |
 |---|---|
-| `zip() argument 2 is longer than argument 1` | A target neuron set that selects part of a population (see "Simplifying only some neurons") |
 | `biophysical_neuron_models_dir / morphologies_dir not set` | NeuronReduce or NEAT on a circuit whose morphologies are only in an HDF5 file (see "Check the parent before offering an algorithm") |
-| `Preflight etype-coverage check failed` or `No simplified model registered for etype(s)`, with the missing e-types | Single compartment or a point-neuron algorithm on a circuit with e-types outside the built-in table (see "Check the parent before offering an algorithm") |
+| `GIF fit for (<population>, <gid>) failed quality thresholds: …` | `RossertGifAlgorithm` with `failure_policy: "error"` and a cell whose fit missed the thresholds; relaunch with `"etype_fallback"` or `"report_only"`, and tell the user what that means for those cells |
 
 ## Simulating the Result
 
@@ -277,7 +282,7 @@ Record, as the session goes:
 - **Parent circuit** — its provenance: source model, brain region, scale, neuron and synapse counts.
 - **Model choice** — the algorithm and its options, the target neuron set if any, and why this level of detail fits the question.
 - **Result** — the simplified circuit's neuron count, target simulator, and how it relates to the parent.
-- **Caveats** — what the model leaves out: untuned point-neuron parameters, no NMDA, no morphology, filter approximations, an experimental algorithm.
+- **Caveats** — what the model leaves out: untuned point-neuron parameters, no NMDA, no morphology, filter approximations, GIF fits that fell back or were flagged, an experimental algorithm.
 
 Do **not** log endpoints, campaign-vs-config mechanics, cost estimates, job polling, or auth — see [[obi-logbook]].
 
