@@ -120,7 +120,7 @@ Tell the user what each choice keeps and loses:
 
 | Field | Type | Default | Description |
 |---|---|---|---|
-| `filter_poles` | `int` 1–4, or a list to sweep | `1` | Exponential poles of each correction filter; more poles capture several dendritic time constants |
+| `filter_poles` | `int` | `1` | Exponential poles of each correction filter. Keep it at 1: the platform's simulations can't yet load the synapse models that filters with more poles need |
 | `filter_method` | `"timedomain"` \| `"impedance"` | `"timedomain"` | `timedomain` simulates the detailed cell; `impedance` is a much faster passive approximation |
 | `strict_filters` | `bool` | `true` | Fail the task when a filter cannot be computed, instead of using pass-through filters (no dendritic correction) |
 
@@ -148,7 +148,7 @@ The other algorithms take no options.
 }
 ```
 
-Single-compartment simplification of the whole circuit, sweeping the filter poles:
+Single-compartment simplification of the whole circuit:
 
 ```json
 {
@@ -156,7 +156,7 @@ Single-compartment simplification of the whole circuit, sweeping the filter pole
   "info": {
     "type": "Info",
     "campaign_name": "Single compartment",
-    "campaign_description": "Single-compartment cells with 1- and 2-pole dendritic filters"
+    "campaign_description": "Single-compartment cells with 1-pole dendritic filters"
   },
   "initialize": {
     "type": "CircuitSimplificationScanConfig.Initialize",
@@ -164,14 +164,14 @@ Single-compartment simplification of the whole circuit, sweeping the filter pole
   },
   "algorithm": {
     "type": "SingleCompartmentAlgorithm",
-    "filter_poles": [1, 2],
+    "filter_poles": 1,
     "filter_method": "timedomain",
     "strict_filters": true
   }
 }
 ```
 
-- A list in `filter_poles` generates one config per value, each registering its own circuit. So does a list of circuits in `initialize.circuit`; with both, every combination gets a config. See [[parameter-scan]].
+- A list of circuits in `initialize.circuit` generates one config per circuit, each registering its own simplified circuit. See [[parameter-scan]].
 - Without `target_neuron_set`, every biophysical neuron is simplified.
 
 ### Simplifying only some neurons
