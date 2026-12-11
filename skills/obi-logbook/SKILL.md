@@ -76,7 +76,8 @@ One exception, scientific in nature: **a technical fact that changes the scienti
 | **Entity cards** — `::entity[nbS1-HEX0]{type=circuit id=<uuid>}` | **Yes: this is how an entity is linked.** Each entity the work used or produced gets its own card, on a line of its own; see "Linking an entity". |
 | **Entity links** — `https://{domain}/app/entity/{id}` | **Only inside a table cell**, where a card cannot go (the `Runs` table). Use the domain of the environment the work ran against: the one at the start of the log's `url`. |
 | **Saved files** — plots, results, inputs, scripts | **Yes, saved with `lb.save_and_show`.** Refer to them by the exact name it returns (`plots/rate.3fa9c1d2e4b7.png`): that name is that exact file, for ever. A sandbox path is not a link: nobody but the user can open it. |
-| **Page links** — `:page[Results]{id=<page id>}` | **Yes.** Whenever a page sends the reader to another page of the same log ("Detail: Results and Interpretation"), write each name as a page link, inside the sentence: `Detail: :page[Results]{id=0193f2c4-…} and :page[Interpretation]{id=0193f2c5-…}.` The text in brackets is the page's title (write `]` as `\]` and `\` as `\\`). Link only a page that exists. For a link, take the id from `lb.list_pages(log_id)`, from the `pages` of `lb.open_log`, or from the `page_id` a write answered, never from `lb.page_of`: it makes the page when it is missing. |
+| **Section names** — "see Results below" | **Yes, as plain words.** The log is one document and its sections are `##` headings in it: name a section in the sentence ("Detail: Results and Interpretation, below"). The outline beside the text lists every section, so a reader gets there in one click. |
+| **Page links** — `:page[Results]{id=<page id>}` | **Only in a log made before**, which still has a page per section (`pages` of `lb.open_log` lists `section` pages). There, a page that sends the reader to another page writes its title as a page link: `Detail: :page[Results]{id=0193f2c4-…}.` (write `]` as `\]` and `\` as `\\`). Take the id from `lb.list_pages(log_id)` and link only a page it lists. |
 | **Workflow activity links** | **No.** Session plumbing — hand them to the user in the reply instead. |
 | **Download URLs, tokens, consent URLs** | **Never.** Credentials, not provenance — see "What never goes in" above. |
 
@@ -112,7 +113,7 @@ lb = importlib.reload(lb)
 print(lb.VERSION)
 ```
 
-It prints `8` → go to step 3. `ModuleNotFoundError`, or another version → step 2. `invalidate_caches` makes Python look at the folder again, so a client installed after a failed import is found in the same kernel. The reload reads the file again, so a kernel that kept an older copy in memory does not hide a missing or old file.
+It prints `9` → go to step 3. `ModuleNotFoundError`, or another version → step 2. `invalidate_caches` makes Python look at the folder again, so a client installed after a failed import is found in the same kernel. The reload reads the file again, so a kernel that kept an older copy in memory does not hide a missing or old file.
 
 **2. Install the client** (only when step 1 failed; the home is kept, so this is once per user, not per session). Use the first way that works, and go to the next one at once when a way fails:
 
@@ -131,7 +132,7 @@ It prints `8` → go to step 3. `ModuleNotFoundError`, or another version → st
   A 404 means the client of this skill is not published yet (a skill used from a branch, before its merge): go to 2b. A different SHA-256 means the published client is another version than your skill: never use it, go to 2b. Never skip the check: this code runs as the user.
 - **2b. Upload it from your side.** `{obi}:execute-shell(command="mkdir -p /home/jovyan/obi-tools")`, then `{obi}:get-sandbox-upload-url(path="/home/jovyan/obi-tools/obi_logbook.py")`, then from your shell: `curl -X PUT --data-binary @<this skill's folder>/scripts/obi_logbook.py "<upload_url>"`. The bytes do not pass through you. A refused connection (your shell may not reach that address) → 2c.
 - **2c. Write it yourself.** Read `scripts/obi_logbook.py` and write it with `{obi}:execute-python` in parts of about 300 lines, exactly as they are: the first part with `pathlib.Path("/home/jovyan/obi-tools/obi_logbook.py").write_text(part)`, the next ones appended (`open(path, "a").write(part)`). Use a raw string for each part so backslashes stay as they are.
-- **Prove the copy**, whatever the way: `{obi}:execute-shell(command="python /home/jovyan/obi-tools/obi_logbook.py")` must print `obi_logbook 8 self-check ok`. Anything else → the copy is damaged: install again. Then redo step 1.
+- **Prove the copy**, whatever the way: `{obi}:execute-shell(command="python /home/jovyan/obi-tools/obi_logbook.py")` must print `obi_logbook 9 self-check ok`. Anything else → the copy is damaged: install again. Then redo step 1.
 - **No way worked** → tell the user before any scientific work, with what failed. Never write the log another way (no hand-made HTTP calls, no other tool), and never do the work first to log it later.
 
 **3. Configure it:**
@@ -153,13 +154,14 @@ All of `lb`. Ids are UUIDs, as the functions answer them.
 |---|---|---|
 | `lb.list_logs(search=None, page_size=20)` | The logs of the project, last changed first. `search`: words of the name, in order | each: `id`, `name`, `description`, `updated_at`, `project_id`, `url` |
 | `lb.create_log(name, description)` | Makes a log. If the project has one with this exact name, answers that one instead | the log, with `already_exists` |
-| `lb.open_log(log_id, topic=None)` | **Everything a session needs, in one call**: makes or finds the topic directory, lists the pages and the saved files | `url`, `folder`, `next` (the next call to make, or `None`), `pages`, `files` |
-| `lb.write(log_id, markdown, section=None)` | Adds an entry at the end of the section page with that title, made if it is missing. No `section`: the main page | `page_id`, `blocks` (`id`, `type`, `rev`), `already_sent` |
+| `lb.open_log(log_id, topic=None)` | **Everything a session needs, in one call**: makes or finds the topic directory, lists the sections, the pages and the saved files | `url`, `folder`, `next` (the next call to make, or `None`), `sections`, `pages`, `files` |
+| `lb.write(log_id, markdown, section=None)` | Adds an entry at the end of the `## <section>` of the log; a missing section is added at the end with its heading. No `section`: the top of the log, above the sections | `page_id`, `blocks` (`id`, `type`, `rev`), `already_sent` |
+| `lb.sections_of(log_id)` | The section titles, in order | a list of titles |
 | `lb.save_and_show(log_id, path, caption, section="Results")` | Saves a file and adds the entry that shows it, with the right syntax for an image or another file. `path` may be relative to the topic directory (`"plots/rate.png"`) | `name` (the saved name), `size`, `already_saved`, `url`, `entry` (the answer of the write) |
 | `lb.read(page_id, start=0, limit=40, width=None)` | Blocks of a page. `width`: cut each text to that many characters, to find a block cheaply | `total`, `next_start` (not `None`: the page goes on), `blocks`: `index`, `id`, `type`, `rev`, `markdown` |
 | `lb.edit(page_id, ops)` | 1 to 50 operations in order, all or none (below) | `page_id`, `blocks`, `already_sent` |
-| `lb.page_of(log_id, section=None)` | The id of the main page or of a section page (made if missing) | the page id |
-| `lb.list_pages(log_id)` | The pages in order | each: `id`, `kind` (`main` or `section`), `title`, `position` |
+| `lb.page_of(log_id, section=None)` | The id of the page that holds a section: the main page (in a log made before, the section's own page). Never makes a page | the page id |
+| `lb.list_pages(log_id)` | The pages in order: the main page, and the section pages of a log made before | each: `id`, `kind` (`main` or `section`), `title`, `position` |
 | `lb.save_file(log_id, path)` | Saves a file with no entry (use `save_and_show` unless you write the entry yourself) | `name`, `size`, `already_saved`, `url` |
 | `lb.list_files(log_id)` | The files saved to the log, a colleague's too | each: `name`, `local_name`, `size`, `last_modified`, `newest`, `in_folder` |
 | `lb.fetch_file(log_id, name, path=None, overwrite=False)` | Copies a saved file into the topic directory | `name`, `path`, `size`, `already_there` |
@@ -178,7 +180,7 @@ Limits: 50 operations and 1 MB of markdown per call; a saved file at most 5 GiB.
 
 Three facts about pages and blocks:
 
-- **The main page is reached with no `section`.** Its title is `Main`; `section="Main"` (any case) also gives the main page and never makes a second one.
+- **The log is one page, its main page.** Every section is a `## ` heading in it, and the client writes that heading for you: an entry never starts with its own `## ` (use `### ` or smaller inside an entry). No `section`, or `section="Main"` (any case), writes above the first section.
 - **`lb.read` gives the service's own markdown**, not your characters: `_` comes back as `\_`, `&` `<` `>` as `&amp;` `&lt;` `&gt;`, a table comes back re-aligned. To change a block, edit the text you read and send that back as it is. To find a block, search for words, not for symbols.
 - **A `rev` is a hash of the block's text**, valid for that block only. Two blocks with the same text have the same `rev`; it does not mean they are one block.
 
@@ -193,7 +195,7 @@ So you do not do these yourself, and do not work around them:
 - **It keeps to the log's folder and project**: it saves and fetches only inside the topic directory, never the manifest, and refuses a log of another project.
 - **It never overwrites your work**: a fetch onto a file with other content is refused unless you pass `overwrite=True`.
 
-For reference only, the calls it makes: EntityCore `GET`/`POST /api/entitycore/research-log` (the logs), `…/research-log/{id}/assets/{folder}/list` and `/download` (the files), `GET /api/entitycore/entity/{id}` and `GET /api/entitycore/{type}` (the entities to link); logbook service `GET /api/logbook/v1/research/{id}` and `POST …/page` (the pages), `GET`/`POST /api/logbook/v1/page/{id}/content` (the blocks), `POST /api/logbook/v1/research/{id}/upload` then a presigned `PUT` (a file). Headers: `Authorization`, `virtual-lab-id`, `project-id`, `x-request-origin`, and `idempotency-key` on every logbook `POST`.
+For reference only, the calls it makes: EntityCore `GET`/`POST /api/entitycore/research-log` (the logs), `…/research-log/{id}/assets/{folder}/list` and `/download` (the files), `GET /api/entitycore/entity/{id}` and `GET /api/entitycore/{type}` (the entities to link); logbook service `GET /api/logbook/v1/research/{id}` (the pages), `GET`/`POST /api/logbook/v1/page/{id}/content` (the blocks), `POST /api/logbook/v1/research/{id}/upload` then a presigned `PUT` (a file). Headers: `Authorization`, `virtual-lab-id`, `project-id`, `x-request-origin`, and `idempotency-key` on every logbook `POST`.
 
 ---
 
@@ -293,13 +295,13 @@ Follow this list in order. A step is done only when its call answered without an
 
 1. **Set up** (above): load, install if needed, configure. Tell the user the project.
 2. **Find the log.** `lb.list_logs()`. Is this topic already there? Match by meaning, not by spelling: a person may have typed the title in the web app. **Found** → resume that log and say so. **Not found** → `lb.create_log(name, description)`, with the title as its name and the scientific question as its description.
-3. **Open it.** `lb.open_log(log_id)` (with `topic=` when `folder` is `None`). Keep `log_id` and `folder` for the whole session. Look at `pages`: the sections already written, by you earlier or by a colleague.
-4. **Write the objective first**, before any work. On a new log: the question in one or two sentences on the main page (`lb.write(log_id, "…")`), then the fuller version (the question, and why this workflow can answer it) with `section="Objective"`. On a resumed log both are there already: write nothing here.
-5. **At every moment of the table above**, one `lb.write(log_id, markdown, section="<section of the Structure below>")`. It needs no read first, and makes the section's page the first time.
+3. **Open it.** `lb.open_log(log_id)` (with `topic=` when `folder` is `None`). Keep `log_id` and `folder` for the whole session. Look at `sections`: the sections already written, by you earlier or by a colleague.
+4. **Write the objective first**, before any work. On a new log: the question in one or two sentences at the top (`lb.write(log_id, "…")`), then the fuller version (the question, and why this workflow can answer it) with `section="Objective"`. On a resumed log both are there already: write nothing here.
+5. **At every moment of the table above**, one `lb.write(log_id, markdown, section="<section of the Structure below>")`. It needs no read first, and adds the section's heading the first time.
 6. **An entity used or produced** (a circuit chosen, a model registered): its card, from `lb.entity_card` or `lb.find_entities`, under `Inputs & Provenance` (used) or `Runs` (produced). See "Linking an entity".
 7. **A plot, result, input or script that matters**, once the run that writes it has finished: `lb.save_and_show(log_id, path, caption, section)` (a figure or a result file under `Results`, an input under `Inputs & Provenance`, a script under `Outputs`). That entry is the record of the file: do not also list it by hand.
-8. **Changing or removing earlier text**: the page id is `lb.page_of(log_id, "<section>")` (or the `page_id` a write answered). `lb.read(page_id, width=80)` to find the block, `lb.read(page_id, start=<its index>, limit=1)` for its whole text and `rev`, then one `lb.edit(page_id, ops)` with `replace` (the whole block with the words changed) or `delete`. A table is one block: to change one row, read that block whole and replace it. Never rewrite a page to change a line.
-9. **Session end**: the last entries, then the report on the main page (see "The main page"): `lb.write(log_id, "…")` adds it after the question, which stays. Then give the user the `url` of the log.
+8. **Changing or removing earlier text**: the page id is `lb.page_of(log_id, "<section>")` (or the `page_id` a write answered); the page holds every section, so find the block by its words. `lb.read(page_id, width=80)` to find the block, `lb.read(page_id, start=<its index>, limit=1)` for its whole text and `rev`, then one `lb.edit(page_id, ops)` with `replace` (the whole block with the words changed) or `delete`. A table is one block: to change one row, read that block whole and replace it. Never rewrite a page to change a line.
+9. **Session end**: the last entries, then the report at the top (see "The top of the log"): `lb.write(log_id, "…")` adds it after the question, which stays, above the sections. Then give the user the `url` of the log.
 
 **Every session ends with the `url` of the log in your last message**, a short follow-up session too: the user opens the log from there.
 
@@ -319,7 +321,7 @@ A call the service refused raises `lb.LogbookError`, with `.status`, `.type` and
 |---|---|
 | `409 block-changed` | Someone edited that block since your read. `lb.read` again and redo the edit on the new text, never over it. |
 | `409 block-missing` | The block is gone. `lb.read` again. |
-| `409 page-full` | The page is at its size limit. Put the rest in another section, or in a saved file. |
+| `409 page-full` | The log is at its size limit. Put the rest in a saved file, with a short entry that points to it. |
 | `413 too-large` | Split the text into several calls, or save it as a file. |
 | `422 validation` | An argument is wrong (an id that is not a UUID, an empty title): the message names it. Fix it and call again. |
 | `401` | The token is gone. Run `lb.configure(client=...)` again (it gets a new token) and repeat the call. Still 401 → `{obi}:kill-sandbox`, then set up again. |
@@ -336,22 +338,22 @@ A call the service refused raises `lb.LogbookError`, with `.status`, `.type` and
 
 ## Structure
 
-A research log is a set of pages that people and agents edit at the same time. Each page is edited on its own, so a colleague can fix the Caveats while you add to the Results.
+A research log is one document that people and agents edit at the same time, like a LaTeX paper: the text at the top, then one `##` section after another. The web app shows its outline (the sections) beside the text.
 
-### The main page
+### The top of the log
 
-The first page of every log. It is the report a reader opens first, short:
+The text above the first section (`lb.write` with no `section`). It is the report a reader opens first, short:
 
 - At session start: the scientific question in one or two sentences, and why this workflow can answer it.
-- At session end: what was found, in a few sentences with the key numbers and units, and whether to trust it. Name the sections a reader should open for the detail, each as a page link (`:page[Results]{id=…}`, see "Links in the logbook"): the list of pages beside the text is not always on screen, a link in the sentence always is.
+- At session end: what was found, in a few sentences with the key numbers and units, and whether to trust it. Name the sections a reader should look at for the detail ("Detail: Results and Caveats, below").
 
-The detail never goes here: it goes in the section pages.
+The detail never goes here: it goes in the sections.
 
-### The section pages
+### The sections
 
-One page per section of the shape below, titled with the section's name exactly as written here (`Objective`, `Inputs & Provenance`, `Parameters`, `Protocol`, `Runs`, `Results`, `Interpretation`, `Caveats`, `Outputs`, `Next Steps`), created the first time that section has something to say, so the pages come in the order the work happened. Each moment of "When to write" adds one entry to its section's page; a section grows by entries, it is never written once at the end. A section that does not apply to a given workflow gets no page — this is a shape to fill in, not a form to complete. The name and description of the research log replace a title block: there is no front matter and no status field. Each page starts with its content: no `##` heading that repeats its title.
+One `##` section per part of the shape below, titled with the part's name exactly as written here (`Objective`, `Inputs & Provenance`, `Parameters`, `Protocol`, `Runs`, `Results`, `Interpretation`, `Caveats`, `Outputs`, `Next Steps`). `lb.write(..., section=…)` adds the heading the first time that section has something to say, so the sections come in the order the work happened. Each moment of "When to write" adds one entry to the end of its section; a section grows by entries, it is never written once at the end. A section that does not apply to a given workflow gets no heading — this is a shape to fill in, not a form to complete. The name and description of the research log replace a title block: there is no front matter and no status field. Never write a section's `##` heading yourself, and never start an entry with a `##` line: the client writes the heading, and a `##` inside an entry would start a new section.
 
-The shape: each `##` line below is a section page's title, and what follows it is what goes on that page.
+The shape: each `##` line below is a section's heading, and what follows it is what goes in that section.
 
 ```markdown
 ## Objective

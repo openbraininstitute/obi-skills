@@ -1,7 +1,9 @@
 """Client of the OBI research log, for code that runs in the OBI sandbox.
 
 A research log is the shared lab notebook of a project. Its text lives in the logbook service,
-as pages made of markdown blocks. Its list and its saved files live in EntityCore. This module
+as one document of markdown blocks (its main page), with a `## ` heading for each section. A
+log made before may also have a page per section. Its list and its saved files live in
+EntityCore. This module
 makes every call to both, as the signed-in user, so an agent never writes the HTTP calls itself.
 
 Quick start
@@ -19,7 +21,7 @@ Quick start
 Functions
     Set up        configure, check
     Logs          list_logs, create_log, open_log, url_of
-    Text          write, read, edit, page_of, list_pages
+    Text          write, read, edit, sections_of, page_of, list_pages
     Files         save_and_show, save_file, list_files, fetch_file
     Entities      find_entities, entity_card
     Topic folder  open_folder, find_folder
@@ -45,6 +47,7 @@ Run `python obi_logbook.py` for the offline self-check.
 """
 
 import hashlib
+import html
 import json
 import os
 import pathlib
@@ -53,7 +56,7 @@ import time
 
 import requests
 
-VERSION = "8"
+VERSION = "9"
 
 ENV = os.environ.get("OBI_ENVIRONMENT", "staging")
 _ENTITYCORE = {
@@ -72,6 +75,11 @@ WORKSPACE = (os.environ.get("OBI_VLAB_ID"), os.environ.get("OBI_PROJECT_ID"))
 
 MAX_OPS = 50
 MAX_MARKDOWN_BYTES = 1_048_576
+# A section is a level 2 heading of the main page; the log's title, when the web app made the
+# log, is the level 1 heading at its top.
+SECTION_LEVEL = 2
+HEADING = re.compile(r"(#{1,6})\s+(.*?)\s*")
+KEY_REUSED = "idempotency-key-reused"
 MAX_FILE_BYTES = 5 * 1024**3
 SAVED_NAME_HASH_LENGTH = 12
 IMAGES = {".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp"}
@@ -467,40 +475,32 @@ def _find_page(log_id, section):
 
 
 def page_of(log_id, section=None):
-    """Returns the id of a page, and makes the section page when the log has none with that title.
+    """Returns the id of the page that holds a section: the main page.
 
-    Titles are compared without case. The pages of a log are listed once and kept, then listed
-    again only when the section is not among them.
+    A log made before sections were headings may have a page with that title: then that page.
+    Titles are compared without case. No page is ever made. The pages of a log are listed once
+    and kept: nothing makes a section page any more, so the list stays right.
 
     Args:
         log_id: The id of the log.
-        section: The title of a section page, for example "Results". None, or "Main" in any
-            case, means the main page.
+        section: The title of a section, for example "Results". None, or "Main" in any case,
+            means the main page.
 
     Returns:
         The page id.
 
     Raises:
-        ValueError: The title is empty or longer than 300 characters.
-        LogbookError: The service refused the call. 403 means you may only read this log.
+        LogbookError: The service refused the call. 403 means the log has no main page and you
+            may only read it.
     """
     if section is not None and section.strip().lower() == "main":
         section = None
-    page = _find_page(log_id, section)
-    if page is None:
+    if _find_page(log_id, None) is None:
         list_pages(log_id)
-        page = _find_page(log_id, section)
-    if page is not None:
-        return page["id"]
-    if section is None:
+    page = (_find_page(log_id, section) if section else None) or _find_page(log_id, None)
+    if page is None:
         raise LogbookError(403, "This log has no main page and you may only read it: tell the user.")
-    title = section.strip()
-    if not 1 <= len(title) <= 300:
-        raise ValueError("A section title of 1 to 300 characters.")
-    made = call("POST", f"{LOGBOOK}/research/{log_id}/page", json={"title": title, "kind": "section"},
-                key=key_of(log_id, title.lower())).json()
-    list_pages(log_id)
-    return made["id"]
+    return page["id"]
 
 
 def read(page_id, start=0, limit=40, width=None):
@@ -555,6 +555,11 @@ def edit(page_id, ops):
         LogbookError: The service refused the edit. 409 with type "block-changed" means someone
             changed the block since you read it. 409 "block-missing" means it is gone.
     """
+    return _send(page_id, ops, key_of(page_id, ops))
+
+
+def _check(ops):
+    """Raises, before any call, what `edit` refuses: see its Raises."""
     if not isinstance(ops, list) or not 1 <= len(ops) <= MAX_OPS:
         raise ValueError(f"1 to {MAX_OPS} operations per call: split it.")
     size = 0
@@ -570,7 +575,12 @@ def edit(page_id, ops):
         size += len(text.encode())
     if size > MAX_MARKDOWN_BYTES:
         raise ValueError("More than 1 MB of markdown: split it into several calls, or save it as a file.")
-    r = call("POST", f"{LOGBOOK}/page/{page_id}/content", json={"ops": ops}, key=key_of(page_id, ops))
+
+
+def _send(page_id, ops, key):
+    """Checks the operations, then sends them with that idempotency key. Answers as `edit`."""
+    _check(ops)
+    r = call("POST", f"{LOGBOOK}/page/{page_id}/content", json={"ops": ops}, key=key)
     return {"page_id": page_id, "blocks": r.json()["blocks"], "already_sent": r.headers.get("idempotent-replayed") == "true"}
 
 
@@ -589,22 +599,111 @@ def _refuse(text):
                          "when the user asks. Tell the user in one line why, and write only the science.")
 
 
-def write(log_id, markdown, section=None):
-    """Adds an entry at the end of a page.
+def _unescape(text):
+    """A text the service sent back, as it was written: `\\_` is `_`, `&amp;` is `&`."""
+    return re.sub(r"\\(.)", r"\1", html.unescape(text))
+
+
+def _plain(text):
+    """A title in the form two titles are compared in: case and runs of spaces ignored."""
+    return " ".join(_unescape(text).split()).lower()
+
+
+def _heading(block):
+    """The level and title of a heading block, or None for any other block."""
+    found = HEADING.fullmatch(block["markdown"].strip()) if block.get("type") == "heading" else None
+    return (len(found.group(1)), found.group(2)) if found else None
+
+
+def _place(blocks, section):
+    """Finds where a new entry of a section goes in the main page.
+
+    A section is a level 2 heading and runs to the next heading of level 1 or 2. No section means
+    the text above the first section (the question and the report), under the log's title when
+    the page starts with one.
+
+    Args:
+        blocks: The blocks of the main page, each with id, type and markdown.
+        section: The title of the section, or None.
+
+    Returns:
+        The id of the block to write before, "" to write at the end of the page, or None when
+        the page has no such section.
+    """
+    want = None if section is None else _plain(section)
+    inside = want is None
+    for index, block in enumerate(blocks):
+        head = _heading(block)
+        if head is None or head[0] > SECTION_LEVEL or (index == 0 and head[0] == 1):
+            continue
+        if inside:
+            return block["id"]
+        inside = head[0] == SECTION_LEVEL and _plain(head[1]) == want
+    return "" if inside else None
+
+
+def sections_of(log_id):
+    """Lists the sections of a log, in order: the `## ` headings of its main page, then the
+    section pages of a log made before.
 
     Args:
         log_id: The id of the log.
-        markdown: The entry.
-        section: The title of the section page, made when missing. None means the main page.
 
     Returns:
-        The answer of `edit`.
+        A list of titles.
 
     Raises:
-        ValueError: The entry is empty, too long, or holds a credential.
+        LogbookError: The service refused the call.
+    """
+    main = page_of(log_id)
+    blocks = call("GET", f"{LOGBOOK}/page/{main}/content").json()["blocks"]
+    headings = [_unescape(head[1]) for head in map(_heading, blocks) if head and head[0] == SECTION_LEVEL]
+    return headings + [p["title"] for p in _pages_by_log.get(log_id) or [] if p["kind"] == "section"]
+
+
+def write(log_id, markdown, section=None):
+    """Adds an entry at the end of a section of the log.
+
+    The section is a `## ` heading on the main page: the entry goes after the section's last
+    block, and a section the page does not have yet is added at the end, with its heading. In a
+    log made before, which has a page with that title, the entry goes at the end of that page.
+    No section: at the end of the text above the first section.
+
+    The idempotency key is made from the page, the section and the entry, not from where the
+    entry lands, so the same entry sent again is applied once even after the section grew.
+
+    Args:
+        log_id: The id of the log.
+        markdown: The entry. Its own headings are `### ` or smaller: a `## ` would start a section.
+        section: The title of the section, for example "Results". None, or "Main" in any case,
+            means the text above the sections.
+
+    Returns:
+        The answer of `edit`. already_sent is True when this same entry was written before;
+        its blocks are then empty.
+
+    Raises:
+        ValueError: The entry is empty, too long, or holds a credential or session plumbing, or
+            the section title is longer than 300 characters. No call is made.
         LogbookError: The service refused the write.
     """
-    return edit(page_of(log_id, section), [{"append": markdown}])
+    title = " ".join(section.split()) if section is not None and section.strip().lower() != "main" else None
+    if title is not None and not 1 <= len(title) <= 300:
+        raise ValueError("A section title of 1 to 300 characters.")
+    _check([{"append": markdown}])
+    page_id = page_of(log_id, title)
+    if title is not None and page_id != page_of(log_id):
+        ops = [{"append": markdown}]
+    else:
+        where = _place(call("GET", f"{LOGBOOK}/page/{page_id}/content").json()["blocks"], title)
+        ops = ([{"append": f"## {title}\n\n{markdown}"}] if where is None
+               else [{"insertBefore": where, "markdown": markdown}] if where else [{"append": markdown}])
+    try:
+        return _send(page_id, ops, key_of(page_id, title and title.lower(), markdown))
+    except LogbookError as error:
+        if error.type != KEY_REUSED:
+            raise
+        return {"page_id": page_id, "blocks": [], "already_sent": True}
 
 
 def _manifest(folder):
@@ -716,18 +815,19 @@ def open_log(log_id, topic=None):
             has folder None.
 
     Returns:
-        A dict with url, folder, next, pages and files. folder is None when the log has no
-        folder yet, and next then names the call to make. pages is the answer of `list_pages`
-        and files the answer of `list_files`.
+        A dict with url, folder, next, sections, pages and files. folder is None when the log
+        has no folder yet, and next then names the call to make. sections is the answer of
+        `sections_of`, pages of `list_pages` and files of `list_files`.
 
     Raises:
         ValueError, FileExistsError, ManifestError: As in `open_folder`.
         LogbookError: The service refused a call.
     """
     folder = find_folder(log_id) or (open_folder(log_id, topic) if topic else None)
+    pages = list_pages(log_id)
     return {"url": url_of(log_id), "folder": str(folder) if folder else None,
             "next": None if folder else "No folder yet: open_log(log_id, topic='<kebab-case topic>').",
-            "pages": list_pages(log_id), "files": list_files(log_id)}
+            "sections": sections_of(log_id), "pages": pages, "files": list_files(log_id)}
 
 
 def _sha256(path):
@@ -835,7 +935,7 @@ def save_and_show(log_id, path, caption, section="Results"):
         log_id: The id of the log.
         path: The file, inside the topic folder of the log, as in `save_file`.
         caption: What the file shows, in scientific terms.
-        section: The section page that gets the entry.
+        section: The section that gets the entry, as in `write`.
 
     Returns:
         The answer of `save_file`, plus entry, the answer of `write`.
@@ -1101,9 +1201,24 @@ def _selfcheck():
     topic = HOME / "hcn-block"
     assert _in_folder(topic, "plots/a.png") == _in_folder(topic, "hcn-block/plots/a.png") == (topic / "plots/a.png").resolve()
     assert _in_folder(topic, "/tmp/a.png") == pathlib.Path("/tmp/a.png").resolve()
-    _pages_by_log["log"] = [{"id": "main-page", "kind": "main", "title": "Main", "position": 0}]
-    assert page_of("log") == page_of("log", " main ") == "main-page"
+    main = {"id": "main-page", "kind": "main", "title": "Main", "position": 0}
+    _pages_by_log["log"] = [main, {"id": "old-results", "kind": "section", "title": "Results", "position": 1}]
+    assert page_of("log") == page_of("log", " main ") == page_of("log", "Caveats") == "main-page"
+    assert page_of("log", " results ") == "old-results"
     del _pages_by_log["log"]
+    blocks = [{"id": "title", "type": "heading", "markdown": "# HCN block in CA1"},
+              {"id": "q", "type": "paragraph", "markdown": "Does HCN block raise excitability?"},
+              {"id": "obj", "type": "heading", "markdown": "## Objective"},
+              {"id": "o1", "type": "paragraph", "markdown": "## not a heading block"},
+              {"id": "o2", "type": "heading", "markdown": "### Detail"},
+              {"id": "inp", "type": "heading", "markdown": "## Inputs &amp; Provenance\\_v2"},
+              {"id": "res", "type": "heading", "markdown": "##   Results "}]
+    assert _place(blocks, None) == "obj" and _place(blocks[:2], None) == "" and _place([], None) == ""
+    assert _place(blocks, " objective ") == "inp"
+    assert _place(blocks, "Inputs & Provenance_v2") == "res"
+    assert _place(blocks, "RESULTS") == ""
+    assert _place(blocks, "Caveats") is None and _place(blocks, "Detail") is None
+    assert _place([{"id": "t", "type": "heading", "markdown": "# Notes"}, blocks[2]], "Objective") == ""
     assert _split_saved("plots/rate.3fa9c1d2e4b7.png") == ("plots/rate.png", "3fa9c1d2e4b7")
     assert _split_saved("notes.3fa9c1d2e4b7") == ("notes", "3fa9c1d2e4b7")
     assert _split_saved("a.tar.3fa9c1d2e4b7.gz") == ("a.tar.gz", "3fa9c1d2e4b7")
@@ -1141,21 +1256,24 @@ def _selfcheck():
         raise AssertionError(f"edit accepted {str(bad)[:40]}")
 
     class Answer:
-        def __init__(self, status, content_type="application/json", text=""):
-            self.status_code, self.text = status, text
+        def __init__(self, status, content_type="application/json", text="", body=None):
+            self.status_code, self.text, self.body = status, text, body
             self.headers = {"retry-after": "0", "content-type": content_type}
 
         def json(self):
+            if self.body is not None:
+                return self.body
             return {"data": {"access_token": "t", "expires_in": 3600, "id": "token-id"}, "type": "x"}
 
     class Network:
         """Fakes the network: each call gets the next answer, or raises it when it is an error."""
 
         def __init__(self, *answers, posts=()):
-            self.queue, self.sent, self.posts = list(answers), [], list(posts)
+            self.queue, self.sent, self.posts, self.bodies = list(answers), [], list(posts), []
 
         def request(self, *args, **kw):
             self.sent.append(args)
+            self.bodies.append(kw.get("json"))
             answer = self.queue.pop(0)
             if isinstance(answer, Exception):
                 raise answer
@@ -1199,6 +1317,32 @@ def _selfcheck():
         assert refused(Answer(200, "text/html; charset=utf-8")) == 1
         _http = Network(requests.ConnectionError(), 200)
         assert call("POST", "u", key="k" * 8).status_code == 200 and len(_http.sent) == 2
+        _pages_by_log["log"] = [main]
+        page = Answer(200, body={"blocks": blocks})
+        stored = Answer(200, body={"blocks": []})
+        for section, op in ((None, {"insertBefore": "obj", "markdown": "Rate 4.2 Hz."}),
+                            ("Objective", {"insertBefore": "inp", "markdown": "Rate 4.2 Hz."}),
+                            ("Results", {"append": "Rate 4.2 Hz."}),
+                            ("Caveats", {"append": "## Caveats\n\nRate 4.2 Hz."})):
+            _http = Network(page, stored)
+            assert write("log", "Rate 4.2 Hz.", section)["already_sent"] is False
+            assert _http.bodies[-1] == {"ops": [op]}, (section, _http.bodies[-1])
+        _http = Network(page, Answer(422, body={"type": KEY_REUSED, "detail": "used for a different request"}))
+        assert write("log", "Rate 4.2 Hz.", "Caveats") == {"page_id": "main-page", "blocks": [], "already_sent": True}
+        _http = Network(page, Answer(422, body={"type": "validation", "detail": "bad"}))
+        try:
+            write("log", "Rate 4.2 Hz.", "Caveats")
+        except LogbookError as refused_write:
+            assert refused_write.status == 422
+        else:
+            raise AssertionError("a refused write was taken as already sent")
+        _pages_by_log["log"] = [main, {"id": "old-results", "kind": "section", "title": "Results", "position": 1}]
+        _http = Network(stored)
+        write("log", "Rate 4.2 Hz.", "results")
+        assert _http.bodies == [{"ops": [{"append": "Rate 4.2 Hz."}]}] and _http.sent[0][1].endswith("/page/old-results/content")
+        _http = Network(page)
+        assert sections_of("log") == ["Objective", "Inputs & Provenance_v2", "Results", "Results"]
+        del _pages_by_log["log"]
     finally:
         _http, time.sleep, _token_id = real[:3]
         if real[3] is None:
