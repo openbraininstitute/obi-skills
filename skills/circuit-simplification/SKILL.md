@@ -88,7 +88,7 @@ For each biophysical node population, `networks.nodes[].populations.<name>.morph
 GET /api/obi-one/declared/mapped-circuit-properties/<parent-circuit-uuid>
 ```
 
-`BiophysicalNeuronalPopulation` lists the biophysical populations, and `NodePropertyUniqueValuesByPopulation.<population>.etype` the e-types of each. If one of them is not in the table, don't offer these seven algorithms for the whole circuit; `SingleCompartmentAlgorithm` still works with a target neuron set that leaves those cells out. The endpoint lists only properties stored as categories (`@library`) with at most 25 values, and small populations often store `etype` as plain strings. For a population with no `etype` there, read its node file: download it as above, with `asset_path` set to the population's `nodes_file` relative to the circuit directory (e.g. `S1nonbarrel_neurons/nodes.h5`). The e-types are in `nodes/<population>/0/etype`, as strings or as indices into `nodes/<population>/0/@library/etype`.
+`BiophysicalNeuronalPopulation` lists the biophysical populations, and `NodePropertyUniqueValuesByPopulation.<population>.etype` the e-types of each. If one of them is not in the table, don't offer these seven algorithms for the whole circuit; `SingleCompartmentAlgorithm` still works with a target neuron set that leaves those cells out. The endpoint lists only properties stored as categories (`@library`) with at most 25 values, and small populations often store `etype` as plain strings. For a population with no `etype` there, read its node file: download it as above, with `asset_path` set to the population's `nodes_file` relative to the circuit directory (e.g. `S1nonbarrel_neurons/nodes.h5`). The e-types are in `nodes/<population>/0/etype`, as strings or as indices into `nodes/<population>/0/@library/etype`; an index of -1 means the cell has no e-type. Only populations of type `biophysical` count.
 
 If neither check passes, no algorithm can simplify this circuit: tell the user.
 
@@ -123,7 +123,7 @@ Tell the user what each choice keeps and loses:
 
 | Field | Type | Default | Description |
 |---|---|---|---|
-| `filter_poles` | `int` | `1` | Exponential poles of each correction filter. Only 1 for now: the platform's simulations can't yet load the synapse models that filters with more poles need |
+| `filter_poles` | `int` | `1` | Exponential poles of each correction filter. Only 1 for now: the platform's simulations can't yet load the synapse models that filters with more poles need. A config stored earlier with 2–4 poles no longer loads: generate a new one with 1 |
 | `filter_method` | `"timedomain"` \| `"impedance"` | `"timedomain"` | `timedomain` simulates the detailed cell; `impedance` is a much faster passive approximation |
 | `strict_filters` | `bool` | `true` | Fail the task when a filter cannot be computed, instead of using pass-through filters (no dendritic correction) |
 
