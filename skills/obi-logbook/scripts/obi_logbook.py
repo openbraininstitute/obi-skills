@@ -56,7 +56,7 @@ import time
 
 import requests
 
-VERSION = "9"
+VERSION = "10"
 
 ENV = os.environ.get("OBI_ENVIRONMENT", "staging")
 _ENTITYCORE = {
@@ -79,6 +79,9 @@ MAX_MARKDOWN_BYTES = 1_048_576
 # log, is the level 1 heading at its top.
 SECTION_LEVEL = 2
 HEADING = re.compile(r"(#{1,6})\s+(.*?)\s*")
+# A `# ` or `## ` line of an entry, outside a code block: it would start a section of its own.
+SECTION_LINE = re.compile(r"^ {0,3}#{1,2}(?:[ \t]|$)", re.MULTILINE)
+FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,}).*?(?:^ {0,3}\1[ \t]*$|\Z)", re.MULTILINE | re.DOTALL)
 KEY_REUSED = "idempotency-key-reused"
 MAX_FILE_BYTES = 5 * 1024**3
 SAVED_NAME_HASH_LENGTH = 12
@@ -684,9 +687,13 @@ def write(log_id, markdown, section=None):
 
     Raises:
         ValueError: The entry is empty, too long, or holds a credential or session plumbing, or
-            the section title is longer than 300 characters. No call is made.
+            the section title is longer than 300 characters, or the entry has a `# ` or `## `
+            line (pass `section=` for a section; inside an entry use `### `). No call is made.
         LogbookError: The service refused the write.
     """
+    if SECTION_LINE.search(FENCE.sub("", markdown)):
+        raise ValueError("An entry holds no `# ` or `## ` line: a section is written with section=, and an entry's "
+                         "own headings are `### ` or smaller.")
     title = " ".join(section.split()) if section is not None and section.strip().lower() != "main" else None
     if title is not None and not 1 <= len(title) <= 300:
         raise ValueError("A section title of 1 to 300 characters.")
@@ -1219,6 +1226,17 @@ def _selfcheck():
     assert _place(blocks, "RESULTS") == ""
     assert _place(blocks, "Caveats") is None and _place(blocks, "Detail") is None
     assert _place([{"id": "t", "type": "heading", "markdown": "# Notes"}, blocks[2]], "Objective") == ""
+    for entry in ("## Methods\n\ntext", "intro\n# Title", "a\n  ##\n"):
+        assert SECTION_LINE.search(FENCE.sub("", entry)), entry
+    for entry in ("### Control\n\n6.9 µA/cm²", "#hashtag", "```\n## in code\n```\nafter", "~~~py\n# comment\n~~~"):
+        assert not SECTION_LINE.search(FENCE.sub("", entry)), entry
+    assert SECTION_LINE.search(FENCE.sub("", "```\ncode\n```\n## after"))
+    _check([{"append": "x"}])
+    try:
+        write("log", "## Methods\n\nWe used RK4.", section="Protocol")
+        raise AssertionError("a ## line in an entry must be refused")
+    except ValueError:
+        pass
     assert _split_saved("plots/rate.3fa9c1d2e4b7.png") == ("plots/rate.png", "3fa9c1d2e4b7")
     assert _split_saved("notes.3fa9c1d2e4b7") == ("notes", "3fa9c1d2e4b7")
     assert _split_saved("a.tar.3fa9c1d2e4b7.gz") == ("a.tar.gz", "3fa9c1d2e4b7")

@@ -113,7 +113,7 @@ lb = importlib.reload(lb)
 print(lb.VERSION)
 ```
 
-It prints `9` → go to step 3. `ModuleNotFoundError`, or another version → step 2. `invalidate_caches` makes Python look at the folder again, so a client installed after a failed import is found in the same kernel. The reload reads the file again, so a kernel that kept an older copy in memory does not hide a missing or old file.
+It prints `10` → go to step 3. `ModuleNotFoundError`, or another version → step 2. `invalidate_caches` makes Python look at the folder again, so a client installed after a failed import is found in the same kernel. The reload reads the file again, so a kernel that kept an older copy in memory does not hide a missing or old file.
 
 **2. Install the client** (only when step 1 failed; the home is kept, so this is once per user, not per session). Use the first way that works, and go to the next one at once when a way fails:
 
@@ -132,7 +132,7 @@ It prints `9` → go to step 3. `ModuleNotFoundError`, or another version → st
   A 404 means the client of this skill is not published yet (a skill used from a branch, before its merge): go to 2b. A different SHA-256 means the published client is another version than your skill: never use it, go to 2b. Never skip the check: this code runs as the user.
 - **2b. Upload it from your side.** `{obi}:execute-shell(command="mkdir -p /home/jovyan/obi-tools")`, then `{obi}:get-sandbox-upload-url(path="/home/jovyan/obi-tools/obi_logbook.py")`, then from your shell: `curl -X PUT --data-binary @<this skill's folder>/scripts/obi_logbook.py "<upload_url>"`. The bytes do not pass through you. A refused connection (your shell may not reach that address) → 2c.
 - **2c. Write it yourself.** Read `scripts/obi_logbook.py` and write it with `{obi}:execute-python` in parts of about 300 lines, exactly as they are: the first part with `pathlib.Path("/home/jovyan/obi-tools/obi_logbook.py").write_text(part)`, the next ones appended (`open(path, "a").write(part)`). Use a raw string for each part so backslashes stay as they are.
-- **Prove the copy**, whatever the way: `{obi}:execute-shell(command="python /home/jovyan/obi-tools/obi_logbook.py")` must print `obi_logbook 9 self-check ok`. Anything else → the copy is damaged: install again. Then redo step 1.
+- **Prove the copy**, whatever the way: `{obi}:execute-shell(command="python /home/jovyan/obi-tools/obi_logbook.py")` must print `obi_logbook 10 self-check ok`. Anything else → the copy is damaged: install again. Then redo step 1.
 - **No way worked** → tell the user before any scientific work, with what failed. Never write the log another way (no hand-made HTTP calls, no other tool), and never do the work first to log it later.
 
 **3. Configure it:**
@@ -180,7 +180,8 @@ Limits: 50 operations and 1 MB of markdown per call; a saved file at most 5 GiB.
 
 Three facts about pages and blocks:
 
-- **The log is one page, its main page.** Every section is a `## ` heading in it, and the client writes that heading for you: an entry never starts with its own `## ` (use `### ` or smaller inside an entry). No `section`, or `section="Main"` (any case), writes above the first section.
+- **The log is one page, its main page.** Every section is a `## ` heading in it, and the client writes that heading for you. No `section`, or `section="Main"` (any case), writes above the first section.
+- **The outline beside the text is built from the headings.** `lb.write` refuses an entry with a `# ` or `## ` line (outside a code block): it would add a section of its own to the outline and move where the next entries land. A `### ` heading in an entry shows in the outline under its section: use one for a real part a reader jumps to (one per condition, one per figure group), not to decorate a short entry.
 - **`lb.read` gives the service's own markdown**, not your characters: `_` comes back as `\_`, `&` `<` `>` as `&amp;` `&lt;` `&gt;`, a table comes back re-aligned. To change a block, edit the text you read and send that back as it is. To find a block, search for words, not for symbols.
 - **A `rev` is a hash of the block's text**, valid for that block only. Two blocks with the same text have the same `rev`; it does not mean they are one block.
 
@@ -256,6 +257,7 @@ A research log belongs to one project, and its files may be written only from th
 - **Save a file only after the run that writes it has finished.**
 - `lb.save_and_show(log_id, path, caption, section)` saves the file and adds the entry that shows it, in one call. The caption says what the file shows, in scientific terms.
 - The saved name is made from the file's content: `plots/rate.png` is saved as `plots/rate.3fa9c1d2e4b7.png`. When you write the entry yourself (`lb.save_file`, then `lb.write`), use that exact name: `![Firing rate under HCN block](plots/rate.3fa9c1d2e4b7.png)`, or `::file[fit.py]{path=code/fit.3fa9c1d2e4b7.py}` for a file that is not an image. A name with a space or a bracket goes in `<…>` for a figure (`![…](<plots/my rate.3fa9c1d2e4b7.png>)`) and in quotes for a file (`{path="code/my fit.3fa9c1d2e4b7.py"}`); `save_and_show` does this for you.
+- Saved files show in the log's Files list, by folder, exactly as in the topic directory: keep them in `plots/`, `results/`, `code/` and the input folders, never at the topic's root.
 - **A saved file is never replaced.** A changed file gets a new name by itself, so an earlier entry keeps showing the file it described. The same content saved again uploads nothing (`already_saved: True`).
 - `RuntimeError: … changed while it was being saved` means a run is still writing the file: wait until it has finished, then save it again.
 
@@ -330,7 +332,7 @@ A call the service refused raises `lb.LogbookError`, with `.status`, `.type` and
 | `NoAnswer: … Call again` | The network broke on a call that is safe to repeat. Call it again once. Fails again → tell the user. |
 | `NoAnswer: … It may have been applied` | Only `lb.create_log` can say this, and it already looked for the log. Check `lb.list_logs` before creating again. |
 | `503` / `429` after the retries | The service is busy. Wait a minute, `lb.read` to see what was done, then call again once. Fails again → tell the user, and keep the text to send it later. |
-| `ValueError`, `TypeError` | Refused before any call: the message says why (a credential or plumbing in the text, more than 50 operations, a path outside the topic directory, a bad topic name). Fix it; never work around it, never rephrase plumbing to get it past the check. When the user asked for that text, tell them in one line why it stays out. |
+| `ValueError`, `TypeError` | Refused before any call: the message says why (a credential or plumbing in the text, a `# ` or `## ` line in an entry, more than 50 operations, a path outside the topic directory, a bad topic name). Fix it; never work around it, never rephrase plumbing to get it past the check. When the user asked for that text, tell them in one line why it stays out. |
 | `LogbookError: … answered a web page, not the service` | The research log is not available on this platform yet. Tell the user once, and do the science without the log; never write it another way. |
 | `LookupError`, `FileExistsError`, `PermissionError`, `RuntimeError`, `ManifestError` | The topic directory or a file: see "Opening the topic directory", "Saving files", "Using saved files again". |
 
