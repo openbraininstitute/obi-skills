@@ -167,8 +167,7 @@ GET /api/entitycore/task-config?task_config_type=circuit_extraction__config&task
 
 `POST /api/obi-one/declared/task/launch` with `{ "task_type": "circuit_extraction", "config_id": "<child-config-uuid>" }` → `{ task_type, config_id, activity_id, job_id }`.
 
-If launch returns 500 `"Failed to submit task job"`, see [[parameter-scan]], section "When /task/launch returns 500" (`#when-tasklaunch-returns-500`). Running extraction in the sandbox as a fallback needs `brainbuilder`, which is not installed by default (`pip install brainbuilder`). The sandbox method records no job or activity: the new Circuit id is in the run log (`Circuit '<name>' registered under ID <uuid>`), or find it with `GET /api/entitycore/derivation?used__id=<parent-circuit-id>` (the row with `derivation_type: circuit_extraction`).
-
+If launch returns 500 `"Failed to submit task job"`, see [[parameter-scan]], section "When /task/launch returns 500" (`#when-tasklaunch-returns-500`).
 ## Step 5: Monitor and Collect
 
 - **Poll:** `GET /api/obi-one/declared/task/<job-id>`

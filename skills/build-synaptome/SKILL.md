@@ -182,8 +182,6 @@ On success, the task registers a **Circuit** (single-cell synaptome). Find it vi
 GET /api/entitycore/circuit?authorized_project_id=<project-id>
 ```
 
-When the build ran with the sandbox method from [[parameter-scan]], there is no execution activity: the new Circuit id is in the run log, on the line `Output Circuit ID: <uuid>`.
-
 The synaptome Circuit has `has_electrical_cell_models = true`, `number_neurons = 1` (plus virtual presynaptic neurons), and `target_simulator = NEURON`, with `scale = single` and the assets `sonata_circuit` and `compressed_sonata_circuit`. The example above gives 20 synapses from 5 virtual source nodes.
 
 With a synaptome as input, the new Circuit is registered as a child of it (derivation type `circuit_rewiring`), with the input's build category, subject and brain region. The input synaptome is not changed.

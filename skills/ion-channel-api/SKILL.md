@@ -242,7 +242,7 @@ Estimate first with the same body on `POST /api/obi-one/declared/task/estimate` 
 
 Each request reserves the credits for one fit. `activity_id` is the `ion_channel_modeling__execution` task-activity of the fit.
 
-If launch returns **500 `"Failed to submit task job"`**, no job was created: there is no `job_id`, so the Step 4 logs do not exist, and the execution task-activity is left in `error`. See [[parameter-scan]], section "When /task/launch returns 500" (`#when-tasklaunch-returns-500`). Unlike other tasks, a fit has no sandbox method: `ion_channel_builder` is not installable in the sandbox.
+If launch returns **500 `"Failed to submit task job"`**, no job was created: there is no `job_id`, so the Step 4 logs do not exist, and the execution task-activity is left in `error`. See [[parameter-scan]], section "When /task/launch returns 500" (`#when-tasklaunch-returns-500`).
 
 ### Step 4: Monitor
 
