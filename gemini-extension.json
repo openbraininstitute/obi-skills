@@ -1,0 +1,16 @@
+{
+  "name": "open-brain-institute",
+  "version": "0.1.8",
+  "description": "Build, simulate and analyze neuron and circuit models on the Open Brain Institute platform, with literature grounding and reproducible results.",
+  "mcpServers": {
+    "obi": {
+      "type": "http",
+      "url": "https://cell-a.openbraininstitute.org/api/agent-ts/mcp",
+      "oauth": {
+        "enabled": true,
+        "clientId": "obi-mcp",
+        "scopes": ["openid", "profile", "email"]
+      }
+    }
+  }
+}
