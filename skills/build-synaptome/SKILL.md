@@ -8,7 +8,7 @@ license: Apache-2.0
 
 > **Generic skills this one builds on — follow them, don't re-derive:**
 > - [[obi-sandbox-auth]] — how to obtain, exchange, and refresh OBI credentials, and the offline-access consent flow before long-running jobs. Never construct auth calls ad hoc; the "Authentication" section below assumes a token obtained that way.
-> - [[chat-obi-sandbox-bridge]] — (Claude Chat / Claude Desktop) run heavy work on the OBI sandbox, and get result files back to the user from there.
+> - [[chat-obi-sandbox-bridge]] — run heavy work on the OBI sandbox, and get result files back to the user from there.
 > - [[obi-logbook]] — **mandatory.** Keep a scientific logbook for every synaptome-building session. See the Logbook section below.
 > - [[obi-links]] — every entity id, sandbox file, and launched campaign handed to the user goes out as a hyperlink, never as a bare UUID or path. See the Linking section below.
 > - [[synaptome-simulation-api]] — where the resulting synaptome Circuit goes next: single-neuron-with-synapses simulation. Read it if the user wants to simulate what they build here. (For a synapse-free ME-model simulation instead, see [[single-cell-simulation-api]].)

@@ -6,11 +6,11 @@ license: Apache-2.0
 
 # Neuron Morphology with Spines — Load & Analyze
 
-> **Client-agnostic.** The Python snippets below work from any environment with network access to the OBI APIs and appropriate credentials — an OBI sandbox Python execution tool, a local script, another agent surface. In **Claude Chat**, this compute runs via the OBI MCP connector's `execute-python`/`execute-shell` tools; getting results back to the user is a separate concern, handled by [[chat-obi-sandbox-bridge]]. Throughout this doc, `{obi}` stands for whatever that connector is named when one is in use (e.g. `{obi}:execute-python`); when no such connector exists, run the same code directly.
+> **Client-agnostic.** The Python snippets below work from any environment with network access to the OBI APIs and appropriate credentials — an OBI sandbox Python execution tool, a local script, another agent surface. In a **chat client**, this compute runs via the OBI MCP connector's `execute-python`/`execute-shell` tools; getting results back to the user is a separate concern, handled by [[chat-obi-sandbox-bridge]]. Throughout this doc, `{obi}` stands for whatever that connector is named when one is in use (e.g. `{obi}:execute-python`); when no such connector exists, run the same code directly.
 
 > **Generic skills this one builds on — follow them, don't re-derive:**
 > - [[obi-sandbox-auth]] — how to obtain, exchange, and refresh OBI credentials. The `entitysdk` client below assumes a token obtained that way (`$OBI_ACCESS_TOKEN`). Never construct auth calls ad hoc.
-> - [[chat-obi-sandbox-bridge]] — (Claude Chat / Claude Desktop) run the download/analysis on the OBI sandbox and get result files (tables, plots, exported meshes) back to the user from there.
+> - [[chat-obi-sandbox-bridge]] — run the download/analysis on the OBI sandbox and get result files (tables, plots, exported meshes) back to the user from there.
 > - [[obi-logbook]] — **mandatory** whenever this skill is used in service of a scientific question. See the Logbook section below.
 > - [[obi-links]] — every entity id and sandbox file handed to the user goes out as a hyperlink, never as a bare UUID or path. See the Linking section below.
 > - [[virtual-lab-manager-api]] — the virtual-lab / project context (`$OBI_VLAB_ID`, `$OBI_PROJECT_ID`) that scopes every EntityCore query. Read it from the environment, never from memory.

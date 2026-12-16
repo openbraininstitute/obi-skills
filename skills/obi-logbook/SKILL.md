@@ -8,7 +8,7 @@ license: Apache-2.0
 
 Every OBI scientific session keeps a logbook. It is the lab notebook for the work: a colleague who was not in the room should be able to read it and understand **what scientific question was asked, what was done to answer it, what came out, and whether to trust it** — without ever needing to know which API was called.
 
-> **Related generic skills:** [[obi-sandbox-auth]] for credentials and consent flows, [[chat-obi-sandbox-bridge]] for getting files from the OBI sandbox to the user (Claude Chat / Claude Desktop). Neither of those belongs in the logbook's *content* — see "What never goes in" below. [[obi-links]] governs how ids, files, and jobs are turned into links; of those, only **entity links** belong in the logbook — see "Links in the logbook" below.
+> **Related generic skills:** [[obi-sandbox-auth]] for credentials and consent flows, [[chat-obi-sandbox-bridge]] for getting files from the OBI sandbox to the user. Neither of those belongs in the logbook's *content* — see "What never goes in" below. [[obi-links]] governs how ids, files, and jobs are turned into links; of those, only **entity links** belong in the logbook — see "Links in the logbook" below.
 
 ---
 
@@ -74,7 +74,7 @@ This layout governs **all** OBI scientific work on the sandbox, not just the log
 
 `<topic>` is the scientific subject of the conversation, in kebab-case — `alzheimer-ca1`, `nav1.6-fitting`, `v1-microcircuit`, `thalamic-mesh-skeletons`. It names *what is being studied*, not which workflow or API is being used: everything a conversation produces lands under one topic, even when the work spans several skills. One conversation, one topic directory, one logbook.
 
-`/home/jovyan` is network-mounted (EFS) and survives across sessions and conversations; everything else in the sandbox — and the whole client-side sandbox in Claude Chat — resets. Create and append files there via the OBI sandbox's Python execution, never in the client-side sandbox.
+`/home/jovyan` is network-mounted (EFS) and survives across sessions and conversations; everything else in the sandbox — and any client-side sandbox — resets. Create and append files there via the OBI sandbox's Python execution, never in the client-side sandbox.
 
 ### If the topic directory already exists
 
@@ -214,7 +214,7 @@ Why these: <rationale for the selection over alternatives>
 
 The logbook is a deliverable, not a byproduct — hand it to the user alongside the figures at the end of the session, and any time they ask what was done.
 
-In Claude Chat / Claude Desktop, finalize the logbook on EFS first, then bridge the finished file over to the user using the pattern in [[chat-obi-sandbox-bridge]]. The copy that reaches the user is a **presentation snapshot**; the canonical copy always stays at `{topic_dir}/logbook.md` and survives the conversation.
+Finalize the logbook on EFS first, then bridge the finished file over to the user using the pattern in [[chat-obi-sandbox-bridge]]. The copy that reaches the user is a **presentation snapshot**; the canonical copy always stays at `{topic_dir}/logbook.md` and survives the conversation.
 
 ---
 

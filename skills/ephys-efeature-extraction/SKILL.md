@@ -8,7 +8,7 @@ license: Apache-2.0
 
 > **Generic skills this one builds on — follow them, don't re-derive:**
 > - [[obi-sandbox-auth]] — obtain, exchange, and refresh OBI credentials. The examples assume a token obtained that way.
-> - [[chat-obi-sandbox-bridge]] — (Claude Chat / Claude Desktop) run the extraction on the OBI sandbox and get result files back to the user.
+> - [[chat-obi-sandbox-bridge]] — run the extraction on the OBI sandbox and get result files back to the user.
 > - [[obi-logbook]] — **mandatory.** Keep a scientific logbook for every session.
 > - [[obi-links]] — every entity id and sandbox file goes out as a hyperlink.
 > - [[emodel-building]] — the *building* counterpart. If the goal is to fit an e-model, e-feature extraction there is a launchable optimization-target stage. **This** skill is for computing e-features on a single recording as **analysis / characterization**.
