@@ -79,9 +79,7 @@ This returns available meshes in the project that can be skeletonized.
       "type": "EMCellMeshFromID",
       "id_str": "<em-cell-mesh-uuid>"
     },
-    "neuron_voxel_size": 0.1,
-    "spines_voxel_size": 0.1,
-    "write_raw_spines": true
+    "neuron_voxel_size": 0.1
   }
 }
 ```
@@ -222,8 +220,8 @@ To preview how many configs will be generated without actually creating them:
 |-------|------|---------|-------------|-------------|
 | `cell_mesh` | `EMCellMeshFromID` or list | required | — | EM cell mesh(es) to skeletonize |
 | `neuron_voxel_size` | float or list[float] | 0.1 | 0.005–0.1 μm | Neuron reconstruction resolution |
-| `spines_voxel_size` | float or list[float] | 0.1 | 0.1–0.5 μm | Spine reconstruction resolution |
-| `write_raw_spines` | bool | true | — | Include full-resolution spine meshes in output |
+| `remove_spines_from_skeleton` | bool | true | — | Remove spines from the skeleton and segment them; turn off to keep small branches (e.g. retinal neurons) |
+| `repair_slicing_artifacts` | bool | false | — | Repair slicing artifacts from the EM reconstruction |
 
 ### EMCellMeshFromID
 
