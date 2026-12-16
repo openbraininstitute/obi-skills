@@ -8,7 +8,7 @@ license: Apache-2.0
 
 > **Generic skills this one builds on — follow them, don't re-derive:**
 > - [[obi-sandbox-auth]] — obtain, exchange, and refresh OBI credentials for reading the circuit from EntityCore. The examples assume a token obtained that way.
-> - [[chat-obi-sandbox-bridge]] — (Claude Chat / Claude Desktop) run the extraction on the OBI sandbox and get the matrix file back to the user.
+> - [[chat-obi-sandbox-bridge]] — run the extraction on the OBI sandbox and get the matrix file back to the user.
 > - [[obi-logbook]] — **mandatory.** Keep a scientific logbook for every extraction session.
 > - [[obi-links]] — every entity id and sandbox file goes out as a hyperlink.
 > - [[obi-circuit-simulation]] — what SONATA node/edge populations are.

@@ -8,7 +8,7 @@ license: Apache-2.0
 
 A UUID in a reply is a dead end. A path in a reply is a dead end. The same UUID or path as a hyperlink is one click from the thing itself — and building that link never requires an extra tool call, only string construction from values already in hand.
 
-> **Related generic skills:** [[obi-logbook]] for what belongs in the logbook, [[chat-obi-sandbox-bridge]] for actually moving a sandbox file to the user (Claude Chat / Claude Desktop). Linking a file is *not* a substitute for bridging it — a link opens it in JupyterLab, bridging puts it in the conversation. Do both when the file is a deliverable.
+> **Related generic skills:** [[obi-logbook]] for what belongs in the logbook, [[chat-obi-sandbox-bridge]] for actually moving a sandbox file to the user. Linking a file is *not* a substitute for bridging it — a link opens it in JupyterLab, bridging puts it in the conversation. Do both when the file is a deliverable.
 
 ---
 

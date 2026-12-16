@@ -8,7 +8,7 @@ license: Apache-2.0
 
 > **Generic skills this one builds on — follow them, don't re-derive:**
 > - [[obi-sandbox-auth]] — obtain, exchange, and refresh OBI credentials, and the offline-access consent flow before long-running jobs. The "Authentication" section assumes a token obtained that way.
-> - [[chat-obi-sandbox-bridge]] — (Claude Chat / Claude Desktop) run heavy work on the OBI sandbox and get result files back to the user.
+> - [[chat-obi-sandbox-bridge]] — run heavy work on the OBI sandbox and get result files back to the user.
 > - [[obi-logbook]] — **mandatory.** Keep a scientific logbook for every parameterization session.
 > - [[obi-links]] — every entity id, sandbox file, and launched campaign goes out as a hyperlink.
 > - [[obi-circuit-simulation]] — what a SONATA circuit's edge populations are; where the parameterized circuit goes next (simulation).

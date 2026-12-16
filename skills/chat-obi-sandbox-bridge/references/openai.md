@@ -1,4 +1,4 @@
-# File transfers in ChatGPT, Codex, and clients with local file tools
+# File transfers in any client
 
 ## Choose a supported delivery route
 
@@ -17,10 +17,10 @@ shell, network access, a fixed upload/output directory, `bash_tool`,
    place it in the topic's OBI `inputs/` directory through JupyterLab and confirm
    its location, then verify it with an OBI tool. Continue independent work.
 
-Do not recommend Claude's network-egress settings in ChatGPT or Codex. If a
-transfer is blocked, follow the current host's supported network/approval flow
-or use the JupyterLab route. Respect host media-display restrictions; do not
-download media to bypass a blocked preview.
+Do not recommend another client's network settings. If a transfer is blocked,
+follow the current host's supported network/approval flow or use the JupyterLab
+route. Respect host media-display restrictions; do not download media to bypass
+a blocked preview.
 
 ## OBI result → chat
 

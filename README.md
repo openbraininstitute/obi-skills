@@ -7,7 +7,7 @@ Skills follow the [Agent Skills](https://agentskills.io/) format and live under 
 | Skill | Purpose |
 | --- | --- |
 | [`build-synaptome`](./skills/build-synaptome/SKILL.md) | Place synaptic models on an ME-model → single-neuron synaptome circuit |
-| [`chat-obi-sandbox-bridge`](./skills/chat-obi-sandbox-bridge/SKILL.md) | Claude Chat ↔ OBI sandbox file bridge |
+| [`chat-obi-sandbox-bridge`](./skills/chat-obi-sandbox-bridge/SKILL.md) | Move files between the OBI sandbox and the user, in any AI client |
 | [`circuit-customization`](./skills/circuit-customization/SKILL.md) | Derive a customized circuit from a parent by uploading override files |
 | [`circuit-extraction`](./skills/circuit-extraction/SKILL.md) | Extract a simulatable sub-circuit from a larger SONATA circuit |
 | [`connect-obi`](./skills/connect-obi/SKILL.md) | Sign in to OBI and verify access to a Virtual Lab project |

@@ -8,11 +8,11 @@ license: Apache-2.0
 
 This skill describes the OBI/BBP platform mechanics: what a circuit is, how to get one, simulate it, and read the results (modifying and registering a circuit: see [[data-integration-api]]). It says nothing about *why* you'd change a given parameter — that's a scientific decision made elsewhere (e.g. by [[disease-modeling]] or directly by the user).
 
-> **Client-agnostic.** The Python/HTTP snippets below work from any environment with network access to the OBI APIs and appropriate credentials — an OBI sandbox Python execution tool, a local script, another agent surface. In **Claude Chat**, this compute runs via the OBI MCP connector's `execute-python`/`execute-shell` tools; getting results back to the user is a separate concern, handled by [[chat-obi-sandbox-bridge]]. Throughout this doc, `{obi}` stands for whatever that connector is named when one is in use (e.g. `{obi}:execute-python`); when no such connector exists, run the same code directly.
+> **Client-agnostic.** The Python/HTTP snippets below work from any environment with network access to the OBI APIs and appropriate credentials — an OBI sandbox Python execution tool, a local script, another agent surface. In a **chat client**, this compute runs via the OBI MCP connector's `execute-python`/`execute-shell` tools; getting results back to the user is a separate concern, handled by [[chat-obi-sandbox-bridge]]. Throughout this doc, `{obi}` stands for whatever that connector is named when one is in use (e.g. `{obi}:execute-python`); when no such connector exists, run the same code directly.
 
 > **Generic skills this one builds on — follow them, don't re-derive:**
 > - [[obi-sandbox-auth]] — how to obtain the credentials every snippet here assumes. In particular, **a Neurodamus/CoreNeuron simulation of more than 20 neurons requires the offline-access consent flow before launch** — obi-one routes anything above that scale to cluster resources automatically. Run that check before configuring the campaign, not after. (Brian2, NEST and inait simulations never need it.)
-> - [[chat-obi-sandbox-bridge]] — (Claude Chat / Claude Desktop) getting circuits, result files, and plots back to the user.
+> - [[chat-obi-sandbox-bridge]] — getting circuits, result files, and plots back to the user.
 > - [[obi-logbook]] — **mandatory** whenever this skill is used in service of a scientific question. See the Logbook section below.
 > - [[obi-links]] — every entity id, sandbox file, and launched campaign handed to the user goes out as a hyperlink, never as a bare UUID or path. The "Frontend links" section below is its circuit/simulation specialisation.
 

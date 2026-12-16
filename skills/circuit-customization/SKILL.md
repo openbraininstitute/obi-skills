@@ -8,7 +8,7 @@ license: Apache-2.0
 
 > **Generic skills this one builds on — follow them, don't re-derive:**
 > - [[obi-sandbox-auth]] — obtain, exchange, and refresh OBI credentials. The "Authentication" section assumes a token obtained that way.
-> - [[chat-obi-sandbox-bridge]] — (Claude Chat / Claude Desktop) stage the override files on the OBI sandbox and get result links back to the user.
+> - [[chat-obi-sandbox-bridge]] — stage the override files on the OBI sandbox and get result links back to the user.
 > - [[obi-logbook]] — **mandatory.** Keep a scientific logbook for every customization session.
 > - [[obi-links]] — every entity id, sandbox file, and job goes out as a hyperlink.
 > - [[obi-circuit-simulation]] — what a SONATA circuit is (nodes, edges, circuit_config, model_template/HOC, MOD mechanisms). Read it first if the circuit file layout is unfamiliar.

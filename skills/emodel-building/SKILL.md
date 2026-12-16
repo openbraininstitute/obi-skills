@@ -8,7 +8,7 @@ license: Apache-2.0
 
 > **Generic skills this one builds on — follow them, don't re-derive:**
 > - [[obi-sandbox-auth]] — authenticating against OBI from the sandbox. The "Authentication" section assumes a token obtained that way. In particular, **e-model optimization requires the offline-access consent flow before launch**: obi-one always runs it on cluster resources. E-feature extraction does not need it.
-> - [[chat-obi-sandbox-bridge]] — (Claude Chat / Claude Desktop) run heavy work on the OBI sandbox and get result files back to the user.
+> - [[chat-obi-sandbox-bridge]] — run heavy work on the OBI sandbox and get result files back to the user.
 > - [[obi-logbook]] — **mandatory.** Keep a scientific logbook for every e-model building session.
 > - [[obi-links]] — every entity id, sandbox file, and launched campaign goes out as a hyperlink.
 > - [[parameter-scan]] — the shared scan → estimate → launch mechanics, the campaign-vs-config distinction, and what to do when `/task/launch` fails. Used by both stages.
