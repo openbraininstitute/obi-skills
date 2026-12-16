@@ -90,7 +90,7 @@ GET /api/obi-one/declared/mapped-circuit-properties/<parent-circuit-uuid>
 
 `BiophysicalNeuronalPopulation` lists the biophysical populations, and `NodePropertyUniqueValuesByPopulation.<population>.etype` the e-types of each. If one of them is not in the table, don't offer these seven algorithms for the whole circuit; `SingleCompartmentAlgorithm` still works with a target neuron set that leaves those cells out. The endpoint lists only properties stored as categories (`@library`) with at most 25 values, and small populations often store `etype` as plain strings. For a population with no `etype` there, read its node file: download it as above, with `asset_path` set to the population's `nodes_file` relative to the circuit directory (e.g. `S1nonbarrel_neurons/nodes.h5`). The e-types are in `nodes/<population>/0/etype`, as strings or as indices into `nodes/<population>/0/@library/etype`; an index of -1 means the cell has no e-type. Only populations of type `biophysical` count.
 
-If neither check passes, no algorithm can simplify this circuit: tell the user.
+If neither check passes, only the two Rössert algorithms remain: they fit each cell from its own e-model and don't use the table. On cells outside nbS1 the GIF fit of `RossertGifAlgorithm` can fail (see Step 5), while `RossertDetailedAlgorithm`, which keeps the cells detailed, simplified an rCA1 pair with `filter_method: "impedance"`. Tell the user that this is what the circuit allows.
 
 ## Choosing the Algorithm
 
@@ -116,7 +116,7 @@ Tell the user what each choice keeps and loses:
 - **The NEST and Brian2 models are AMPA-only:** the NMDA component of excitatory synapses (about 40% of excitatory charge at rest) is not represented.
 - **The NEST and Brian2 models have no morphology:** no dendritic filtering, no synapse locations.
 - `RossertGifAlgorithm` is the only point-neuron model fitted cell by cell. `RossertDetailedAlgorithm` keeps the detailed cells and saves little run time: use it to check the synaptic correction before moving to `RossertGifAlgorithm`.
-- `SingleCompartmentAlgorithm` and the two Rössert algorithms fit filters, which with `filter_method: "timedomain"` runs NEURON simulations of the detailed cells: they are the most expensive.
+- `SingleCompartmentAlgorithm` and the two Rössert algorithms fit filters, which with `filter_method: "timedomain"` runs NEURON simulations of the detailed cells: they are the most expensive. They simulate up to 100 synapse locations per cell for every afferent edge population, virtual inputs included, and a job stops after 1 hour. A location took about 1 s for nbS1 cells and about 20 s for rCA1 cells: an rCA1 pair ran out of time, while `"impedance"` took 2 minutes. Use `"impedance"` for cells outside nbS1.
 - `NeuronReduceAlgorithm` and `NeatReductionAlgorithm` need the morphologies as individual files, and single compartment and the point-neuron algorithms need the cells to simplify to have one of the 11 nbS1 e-types: check the parent first (see above).
 
 ### Filter options (SingleCompartmentAlgorithm, RossertDetailedAlgorithm, RossertGifAlgorithm)
@@ -127,7 +127,7 @@ Tell the user what each choice keeps and loses:
 | `filter_method` | `"timedomain"` \| `"impedance"` | `"timedomain"` | `timedomain` simulates the detailed cell; `impedance` is a much faster passive approximation |
 | `strict_filters` | `bool` | `true` | Fail the task when a filter cannot be computed, instead of using pass-through filters (no dendritic correction) |
 
-`RossertGifAlgorithm` also takes `failure_policy`, for cells whose GIF fit misses the quality thresholds: `"error"` (default) fails the task, `"etype_fallback"` gives the cell the median parameters of the fitted cells of its e-type, and `"report_only"` keeps the fit and flags it. The output's `gif_fit_report.json` records every fit.
+`RossertGifAlgorithm` also takes `failure_policy`, for cells whose GIF fit misses the quality thresholds: `"error"` (default) fails the task, `"etype_fallback"` gives the cell the median parameters of the fitted cells of its e-type, and `"report_only"` keeps the fit and flags it. `"report_only"` can't keep a fit that produced no parameters, and `"etype_fallback"` needs another fitted cell of the same e-type, which a pair rarely has. The output's `gif_fit_report.json` records every fit.
 
 The other algorithms take no options.
 
@@ -230,7 +230,7 @@ The response gives `cost` in credits and `parameters`: `count`, the number of ne
 The estimate also checks the staged parent, before anything is reserved:
 
 - A target neuron set that selects no neuron fails ("target neuron set resolved to 0 neurons").
-- With single compartment or a point-neuron algorithm, cells to simplify whose e-type is not in the built-in table give `422` with "…has no simplified model for: <e-types>". Offer a target neuron set without them, or NeuronReduce or NEAT.
+- With single compartment or a point-neuron algorithm, cells to simplify whose e-type is not in the built-in table give `422` with "…has no simplified model for: <e-types>". Offer a target neuron set without them, NeuronReduce or NEAT if the morphologies are individual files, or a Rössert algorithm (see "Check the parent before offering an algorithm").
 
 ## Step 4: Launch the Job
 
@@ -245,12 +245,14 @@ Do the token exchange of [[obi-sandbox-auth]] before the first launch of the ses
 
 On success a new **Circuit** is registered and listed in the execution activity's `generated` entities (`GET /api/entitycore/task-activity/<activity-id>`). It is named `<parent name>__<campaign name, spaces as dashes>__<algorithm>`, with the export model appended for NEST and Brian2 (e.g. `…__lif_nest_nest_iaf_cond_alpha`). Its `target_simulator` says which simulator runs it, and its description records the algorithm and the software versions used.
 
-On failure the job's `status` is `error`. Near the end of its `logs.stream`, an `ERROR` message "Task execution failed: …" holds the task's stderr, traceback included. Known causes:
+On failure the job's `status` is `error`. If its `error_reason` is `timeout`, the job used up its 1 hour, and its logs stop mid-task without an error: relaunch the filter algorithms with `filter_method: "impedance"` (see "Choosing the Algorithm"). Otherwise, near the end of its `logs.stream`, an `ERROR` message "Task execution failed: …" holds the task's stderr, traceback included. Known causes:
 
 | Error in the logs | Cause |
 |---|---|
 | `biophysical_neuron_models_dir / morphologies_dir not set` | NeuronReduce or NEAT on a circuit whose morphologies are only in an HDF5 file (see "Check the parent before offering an algorithm") |
 | `GIF fit for (<population>, <gid>) failed quality thresholds: …` | `RossertGifAlgorithm` with `failure_policy: "error"` and a cell whose fit missed the thresholds; relaunch with `"etype_fallback"` or `"report_only"`, and tell the user what that means for those cells |
+| `GIF fit for (<population>, <gid>) produced no parameters` | `failure_policy: "report_only"` and a fit that failed outright (e.g. `subthreshold fit: Singular matrix`): there is nothing to keep. Use `"etype_fallback"` if other cells of that e-type are simplified, or leave the cell out with a target neuron set, or use `RossertDetailedAlgorithm` |
+| `GIF fit for gid <gid> failed and no fitted peer of etype '<etype>' exists for etype_fallback` | `failure_policy: "etype_fallback"` and no other cell of that e-type was fitted, e.g. in a pair: leave the cell out with a target neuron set, or use `RossertDetailedAlgorithm` |
 
 ## Simulating the Result
 
