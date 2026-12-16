@@ -69,6 +69,10 @@ Third-party marketplaces do not auto-update by default.
 
 Whenever a skill or the MCP config changes, bump `version` in [`.claude-plugin/plugin.json`](./.claude-plugin/plugin.json) in the same PR; installed copies are cached by version. Keep the plugin name `open-brain-institute` so an update replaces the old version instead of adding a second plugin.
 
+Use the same version in `plugin.json`, `.antigravity-plugin/plugin.json` and `gemini-extension.json`.
+
+Keep the body of each `SKILL.md` (everything after the frontmatter) under 24,000 bytes: Google Antigravity ignores the rest. Move detail into `skills/<name>/references/*.md`, and say in `SKILL.md` when to read it. `agy plugin validate .` reports any skill over the limit.
+
 To test a branch before merging, run `claude --plugin-dir .` from a checkout, or `/plugin marketplace add openbraininstitute/obi-skills#<branch>`.
 
 ## Public OpenAI package

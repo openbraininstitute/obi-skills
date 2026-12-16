@@ -186,13 +186,7 @@ A list sweeps the value: `"m_power": [1, 2], "h_power": [0, 1]` gives 2×2 = 4 c
 
 ### What HCN Recordings Need
 
-The HCN fit uses only the Activation protocol of the recordings: long hyperpolarizing steps from a depolarized holding voltage. A fit fails, at run time rather than at generation, when:
-
-- A repetition has fewer than 2 steps at or above -50 mV, where the channel is closed; they are used to estimate the leak.
-- Fewer than 3 steps have a reliable activation time constant: the current must visibly activate during the step, with a time constant shorter than the step. Longer or more hyperpolarized steps are needed.
-- The file has no Activation protocol with a stimulus command ("No usable activation traces").
-
-> **Availability:** as of 2026-12-09, production has no HCN1–4 ion channel recordings (`ion_channel__name__ilike=%hcn%` returns 0), although the HCN1–4 ion channel entities exist. An HCN fit needs recordings uploaded first; check before planning one.
+**Before planning an HCN fit, read [hcn-recordings.md](references/hcn-recordings.md).** The recordings need an Activation protocol with enough usable steps, or the fit fails at run time. As of 2026-12-09, production has no HCN1–4 recordings, so they must be uploaded first.
 
 ### Response
 
@@ -452,40 +446,7 @@ As a sanity check, Kv1.1 under an SEClamp staircase gives an outward `ik` that g
 
 ## EntityCore Entity Types Reference
 
-| Entity Type | API Route | Description |
-|-------------|-----------|-------------|
-| `ion-channel-recording` | `/api/entitycore/ion-channel-recording` | Input electrophysiology traces (NWB) |
-| `ion-channel-model` | `/api/entitycore/ion-channel-model` | Built model (.mod + metadata) |
-| `task-config` | `/api/entitycore/task-config` | Fitting campaign (`ion_channel_modeling__campaign`) and configs (`ion_channel_modeling__config`) |
-| `task-activity` | `/api/entitycore/task-activity` | Fitting config generation and fit executions |
-| `ion-channel-modeling-campaign` | `/api/entitycore/ion-channel-modeling-campaign` | Legacy fitting campaign, from before the task-config entities |
-| `simulation-campaign` | `/api/entitycore/simulation-campaign` | Simulation campaign |
-| `simulation` | `/api/entitycore/simulation` | Individual simulation |
-
-## Key Differences from Generic Task-Config Flow (e.g., Skeletonization)
-
-| Aspect | Ion Channel Fitting | Ion Channel Simulation | Skeletonization |
-|--------|--------------------|-----------------------|-----------------|
-| Entity types | Generic (task-config) | Legacy (Simulation) | Generic (task-config) |
-| Campaign entity | `task-config` (type: `ion_channel_modeling__campaign`) | `SimulationCampaign` | `task-config` (type: `skeletonization__campaign`) |
-| Child config | `task-config` (type: `ion_channel_modeling__config`) | `Simulation` | `task-config` (type: `skeletonization__config`) |
-| Launch via | `/declared/task/launch` with `ion_channel_fitting` | `/declared/task/launch` with `ion_channel_model_simulation_execution` | `/declared/task/launch` with `morphology_skeletonization` |
-| Config ID for launch | task-config child ID | Simulation entity ID | task-config child ID |
-
-## Ion Channel Model Fields (EntityCore)
-
-| Field | Type | Description |
-|-------|------|-------------|
-| `nmodl_suffix` | string | NEURON mechanism suffix (e.g., "Kv1_custom") |
-| `conductance_name` | string or null | Name of conductance RANGE variable (e.g., "gKv1_custombar") |
-| `max_permeability_name` | string or null | Name of max permeability variable |
-| `temperature_celsius` | float | Temperature at which model was fitted |
-| `is_ljp_corrected` | bool | Whether liquid junction potential was corrected |
-| `is_temperature_dependent` | bool | Whether model includes temperature dependence |
-| `is_stochastic` | bool | Whether model is stochastic |
-| `neuron_block` | object | NEURON block metadata (RANGE vars, useion, etc.) |
-| `brain_region` | object | Brain region the recording came from |
-| `subject` | object | Subject metadata |
+**Read [entity-reference.md](references/entity-reference.md) for API routes, `IonChannelModel` fields, and how the fitting and simulation flows differ from the generic task-config flow.** Fitting launches use the child `task-config` id; simulation launches use the `Simulation` id.
 
 ---
 

@@ -161,51 +161,7 @@ Notes:
 
 ## Alternative source — a Circuit with segmented spines
 
-This skill also applies to **`Circuit`** entities whose `has_segmented_spines` property is `True`. In that case there is no separate `morphology_with_spines` asset to download — the circuit's **SONATA asset already contains the spiny morphologies in a single merged `.h5` file**, and `circuit_config.json` points to it. You locate that file instead of doing Steps 1–3, then join the single-morphology flow at Step 4.
-
-First materialize the circuit's SONATA directory (prefer staging/symlink over download — see [[obi-circuit-simulation]]), which gives you a `circuit_config.json`. Then read the path with **bluepysnap**: the spiny-morphology `.h5` is listed **per node population** under `alternate_morphologies.h5v1`.
-
-```python
-from bluepysnap import Circuit
-
-network = Circuit("<path>/circuit_config.json")
-
-# Pick a biophysical node population (the one carrying morphologies).
-# network.nodes.population_names lists them; it is a biophysical node
-# population if its .type is "biophysical"
-pop_name = "biophysical_neurons"
-pop = network.nodes[pop_name]
-if pop.type != "biophysical":
-    raise ValueError("Non-biophysical node population selected")
-cfg = network.nodes[pop].config
-h5_path = cfg["alternate_morphologies"]["h5v1"]   # merged spiny morphologies .h5
-print("spiny morphologies:", h5_path)
-```
-
-Notes:
-- `alternate_morphologies.h5v1` lives **inside a node population's config**, not at the top level of the file. Only `biophysical` populations have it; virtual populations do not — so iterate `network.nodes.population_names` and skip populations where the key is absent.
-- bluepysnap resolves the SONATA `$BASE_DIR` manifest for you, so `cfg["alternate_morphologies"]["h5v1"]` comes back as a usable path rather than the raw `$BASE_DIR/...` string stored in the JSON.
-- The referenced `.h5` is one **merged** morph-with-spines file holding **all** the circuit's neurons, each keyed by its node name (see "Multiple neurons in one file"). This is the same format `load_morphology_with_spines()` reads — so continue at Step 4 with this `h5_path`, then select the neuron(s) you care about by key.
-- The circuit also carries plain per-cell morphologies under `morphologies_dir` (`.h5`/`.swc`); those have **no** spine data. The spiny data is only in the `alternate_morphologies.h5v1` merged file.
-
-For reference, the raw `circuit_config.json` entry looks like this (node population → `alternate_morphologies.h5v1`):
-
-```json
-"nodes": [
-  {
-    "nodes_file": "$BASE_DIR/synaptome-nodes.h5",
-    "populations": {
-      "biophysical_neurons": {
-        "type": "biophysical",
-        "morphologies_dir": "$BASE_DIR/morphologies",
-        "alternate_morphologies": {
-          "h5v1": "$BASE_DIR/morphologies/merged_spiny_morphologies.h5"
-        }
-      }
-    }
-  }
-]
-```
+A `Circuit` with `has_segmented_spines == True` has no separate spine asset. Its SONATA files already contain one merged `.h5` with all neurons, listed per biophysical population under `alternate_morphologies.h5v1`. **Follow [circuit-source.md](references/circuit-source.md) instead of Steps 1–3**, then continue at Step 4.
 
 ## Step 4 — Load with morph-spines
 
@@ -296,57 +252,11 @@ assert result.is_valid    # programmatic gate before trusting the data
 
 ### Path distances (spine↔spine, spine↔soma)
 
-Path distances **along the dendritic tree** — between two spines, or from a spine to the soma — are computed with the **`conntility.subcellular.MorphologyPathDistanceCalculator`** class from the [ConnectomeUtilities](https://github.com/openbraininstitute/ConnectomeUtilities) package. This is a graph/tree distance along the neurite, not the straight-line Euclidean distance between spine positions.
-
-Instantiate the calculator with the **plain neuron morphology** (a `morphio.Morphology` — the neurite skeleton of the loaded morphology). This can be constructed from the `.morphology` property of the morphology with spines using `.to_morphio()`. The spine table's placement columns are exactly the input format `path_distances` expects, so you feed it **rows of the spine table** directly.
-
-```python
-import pandas as pd
-from conntility.subcellular import MorphologyPathDistanceCalculator
-
-# `m` is the morphology-with-spines that is to be analyzed
-morph = m.morphology.to_morphio()
-calc = MorphologyPathDistanceCalculator(morph)
-
-# Rows of the spine table locate each spine on the arbor via
-# afferent_section_id / afferent_segment_id / afferent_segment_offset —
-# the column names path_distances() reads by default.
-spine_locs = m.spines.spine_table   # confirm accessor name in-session
-
-# Pairwise path distances between all spines → 2-D numpy array (n_spines × n_spines)
-d_spine_spine = calc.path_distances(spine_locs)
-
-# Path distance from each spine to the SOMA.
-# The soma is represented as a one-row DataFrame at the soma point:
-soma = pd.DataFrame({
-    "afferent_section_id": [0],
-    "afferent_segment_id": [0],
-    "afferent_segment_offset": [0.0],
-})
-d_spine_soma = calc.path_distances(spine_locs, soma)   # shape (n_spines, 1)
-```
-
-Notes:
-- **Section id is base-1**: `afferent_section_id = 0` is the soma, `1` is the first real section. That is why the soma row uses section/segment `0` and offset `0.0`; the soma is treated as a point, so path distance is measured as if from the root of a root section.
-- `path_distances(locs_from, locs_to=None)` is **pairwise within `locs_from`** when `locs_to` is omitted, and **cross** between the two sets otherwise (`spines → soma` here). It returns a 2-D `numpy` array; index it with the row order of the input frames.
-- The default column names (`afferent_section_id`, `afferent_segment_id`, `afferent_segment_offset`) match both the spine table and bluepysnap afferent-synapse output, so no `str_*` overrides are needed. Override them only if your frame uses different names.
-- Building the calculator precomputes section-to-section tables; it pays off when looking up many distances on **one** morphology. Reinstantiate per neuron for a multi-neuron file.
-- ConnectomeUtilities also exposes `calc.nearest_neighbor_distances(...)` for clustering analyses of grouped locations (e.g. spines by type), with optional random-control normalization.
-
-Install if missing: `pip install git+https://github.com/openbraininstitute/ConnectomeUtilities` (or the packaged `connectome-utilities`/`conntility` distribution available in your environment).
+Distances **along the dendritic tree** (not straight-line) use `conntility.subcellular.MorphologyPathDistanceCalculator` with the plain morphology and rows of the spine table. **Follow [path-distances.md](references/path-distances.md)**, and see Common pitfalls for section numbering and data types.
 
 ### Innervation of spines
-This part is only relevant for the case of Circuit entities. In that case, an edge population may contain a property "spine_id" that specifies which spine is innervated by the synapse. The value can be directly used to load the corresponding spine with morph-spines as described above. A "spine_id" of -1 indicates innervation of a shaft instead of a spine.
 
-```python
-edge_pop = network.edges[<edgepop_name>]
- if "spine_id" in edge_pop.property_names:
-    innervated_spines = edge_pop.afferent_edges(<neuron id>, properties="spine_id")
-    print(f"{(innervated_spines == -1).sum()} synapses are on shafts")
-    syns_per_spine = innervated_spines.value_counts().drop(-1)  # Drop -1 -> shafts
-    syns_per_spine_dist = syns_per_spine.value_counts()  # Distribution of synapses per spine
-    print(syns_per_spine_dist)  
-```
+Circuits only: an edge population's `spine_id` property says which spine a synapse innervates, and `-1` means the shaft. See [circuit-source.md](references/circuit-source.md#innervation-of-spines).
 
 ## Multiple neurons in one file
 

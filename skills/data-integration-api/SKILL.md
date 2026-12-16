@@ -88,51 +88,9 @@ This one call registers the entity, uploads the asset, computes and registers th
 
 Steps 3 and 4 exist for morphologies that are **already registered** — enriching an existing entity, or filling in a mesh that came back null. They are not part of a fresh ingestion.
 
-### Step 3: Generate a 3D Mesh from the Morphology
+### Steps 3 and 4: Mesh and metrics separately
 
-**Endpoint:** `POST /declared/convert-morphology-to-registered-mesh/{cell_morphology_id}`
-
-Converts the SWC asset on an existing `cell-morphology` entity to an annotated GLB mesh and uploads it as a new asset.
-
-**Response:**
-```json
-{
-  "asset_id": "<glb-asset-uuid>",
-  "status": "success"
-}
-```
-
-**Errors:**
-- 404 — Morphology not found
-- 409 — GLB asset already exists
-- 422 — No SWC asset on the morphology
-
-### Step 4: Compute and Register Morphology Metrics
-
-**Endpoint:** `POST /declared/neuron-morphology-metrics/{cell_morphology_id}/register`
-
-Computes morphology metrics (neurite lengths, branching, etc.) and registers them as a measurement entity linked to the morphology.
-
-**Response:**
-```json
-{
-  "measurement_entity_id": "<uuid>",
-  "measurement_kinds": [...],
-  "status": "success"
-}
-```
-
-### Optional: Preview Metrics Without Registering
-
-**Endpoint:** `GET /declared/neuron-morphology-metrics/{cell_morphology_id}/measurement-kinds?morphology_format=swc`
-
-Returns the computed measurement kinds without persisting anything.
-
-### Optional: Get Morphology Metrics (after registration)
-
-**Endpoint:** `GET /declared/neuron-morphology-metrics/{cell_morphology_id}`
-
-Returns the computed metrics for a morphology.
+Only for a morphology that is **already registered**, or when `mesh_asset_id` came back `null`: see [morphology-endpoints.md](references/morphology-endpoints.md), which also covers previewing and retrieving metrics.
 
 ---
 
@@ -144,7 +102,7 @@ Returns the computed metrics for a morphology.
 
 **Content-Type:** `multipart/form-data`
 
-> **2 GB per-file limit.** The infrastructure in front of obi-one rejects any single uploaded file above 2 GB before it reaches the app, so the error is not descriptive. For circuits with larger files, use [Large Circuits](#large-circuits-2-gb-remote-validation) below.
+> **2 GB per-file limit.** The infrastructure in front of obi-one rejects any single uploaded file above 2 GB before it reaches the app, so the error is not descriptive. For circuits with larger files, use [Large Circuits](#large-circuits--2-gb-remote-validation) below.
 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
@@ -260,17 +218,7 @@ fetched = client.get_entity(entity_id=result.id, entity_type=models.Circuit)
 print(f"Confirmed: {fetched.name} — {fetched.id} (neurons={fetched.number_neurons})")
 ```
 
-Sending raw HTTP requests directly to EntityCore is also fine for reads/simple writes. Prefer `entitysdk` for two reasons:
-
-1. **Path-staging** — when the operation needs to resolve an asset that lives on a given filesystem, or correctly set circuit paths inside simulation configs, `entitysdk`'s [`staging`](https://github.com/openbraininstitute/entitysdk/tree/main/src/entitysdk/staging) module (`stage_circuit`, `stage_simulation`, `stage_simulation_result`, `stage_sonata_from_memodel`) handles that.
-2. **Faster asset downloads in the OBI sandbox** — the sandbox has the entitycore private S3 bucket mounted locally at `/data/aws_s3_internal/private/<vlab_id>/<project_id>/assets/...`. A raw `requests.get(.../download)` always goes over the network regardless. `entitysdk`'s `fetch_*` methods (default strategy `local_or_download`) and `stage_*` methods (which call `fetch_*` internally) check that local mount first — a plain filesystem stat — and only fall back to a real download if the asset isn't there. This only works if the client is configured with a local store:
-   ```python
-   local_store = entitysdk.LocalAssetStore(prefix="/data")
-   client = entitysdk.Client(local_store=local_store, token_manager=..., project_context=...)
-   ```
-   Without this, `entitysdk`'s own `download_*` methods (strategy `download_only`) get no benefit over raw HTTP either — the speedup is specific to `fetch_*`/`stage_*` + a configured `LocalAssetStore`, not `entitysdk` in general. (Source: `openbraininstitute/prod-platform-architecture#219`.)
-
-   **Decision rule — stage over download:** with a `LocalAssetStore` configured, reach for a `stage_*` helper (or `fetch_*`) first and treat `download_*`/raw `requests.get(.../download)` as the fallback for when no local store is mounted. The `FetchFileStrategy` enum captures the spectrum: `link_or_download` (staging default — symlink from the mount, else download), `copy_or_download`, down to `download_only` (what `download_*` forces). The larger the entity, the more this matters: a circuit's `sonata_circuit` directory is effectively un-downloadable over plain HTTP (unbounded S3 prefix, times out), but `stage_circuit` resolves it as cheap symlinks regardless of size. So for circuits specifically, staging isn't just faster — it's the only reliable way to get the full SONATA tree.
+**Decision rule — stage over download:** with a `LocalAssetStore` configured, use a `stage_*` or `fetch_*` helper first, and `download_*` or raw HTTP only when no local store is mounted. For circuits, staging is the only reliable way to get the full SONATA tree. Client setup and reasons: [asset-staging.md](references/asset-staging.md).
 
 ### Large Circuits (> 2 GB): remote validation
 
@@ -307,104 +255,11 @@ Then poll `lifecycle_status` on the Circuit (`draft` → `active` or `disqualifi
 
 ## EM Cell Mesh Registration
 
-### Upload a Mesh to an Existing Entity
-
-**Endpoint:** `POST /declared/{entity_id}/register-mesh`
-
-**Content-Type:** `multipart/form-data`
-
-| Field | Type | Description |
-|-------|------|-------------|
-| `file` | file | GLB mesh file |
-| `lod_mesh_format` | string | Source format for LOD generation (default: "obj") |
-
-**Response:**
-```json
-{
-  "entity_id": "<uuid>",
-  "glb_asset_id": "<uuid>",
-  "task_job_id": "<uuid>",
-  "status": "pending"
-}
-```
-
-Automatically triggers an async LOD (Level of Detail) generation job.
-
-### Generate LOD from Existing Mesh
-
-**Endpoint:** `POST /declared/{entity_id}/generate-lod`
-
-Triggers LOD generation for an entity that already has a mesh asset. Prefers OBJ; falls back to GLB.
-
----
+Upload a GLB mesh to an existing entity with `POST /declared/{entity_id}/register-mesh`, or generate LODs with `POST /declared/{entity_id}/generate-lod`. Fields and responses: [meshes-and-metadata.md](references/meshes-and-metadata.md#em-cell-mesh-registration).
 
 ## Metadata Registration
 
-### Contributors (Persons & Organizations)
-
-**Look up:** `GET /declared/contributor?identifier=<orcid-or-ror-url>`
-
-Resolves metadata from ORCID (persons) or ROR (organizations). Returns whether already registered.
-
-**Register:** `POST /declared/contributor?identifier=<orcid-or-ror-url>`
-
-Creates the person/organization entity from the resolved metadata.
-
-**Identifier formats:**
-- ORCID: `https://orcid.org/0000-0002-1234-5678`
-- ROR: `https://ror.org/03yrm5c26`
-
-**Response (person):**
-```json
-{
-  "id": "<uuid>",
-  "pref_label": "Jean-Denis Courcol",
-  "given_name": "Jean-Denis",
-  "family_name": "Courcol",
-  "orcid": "https://orcid.org/..."
-}
-```
-
-### Subjects (Species/Strain)
-
-**Search:** `GET /declared/subject?name=<name>`
-
-**Register:** `POST /declared/subject`
-
-```json
-{
-  "name": "Average Rat",
-  "description": "Average adult Wistar rat",
-  "sex": "male",
-  "weight": 300.0,
-  "age_value": 7776000,
-  "age_period": "postnatal",
-  "species_id": "<species-uuid>",
-  "strain_id": "<strain-uuid>"
-}
-```
-
-**Required:** `name`, `description`, `species_id`, `sex`, `age_value`, `age_period`. `strain_id` and `weight` are optional.
-
-> **`age_value` is a duration, not a plain number of days.** The underlying model is a `timedelta` (EntityCore's `SubjectUserUpdate` types it as an ISO-8601 `duration` string), and obi-one's schema exposes it as a bare `number` — which is interpreted as **seconds**. So a 90-day-old rat is `7776000` (90 × 86400), *not* `90`. Passing `90` will not fail validation; it will silently register a 90-second-old animal. Convert explicitly, and state the age in the logbook in the units a reader expects.
-
-**Other fields:** `weight` is in **grams**. `age_min` / `age_max` exist on the entity for expressing an age range instead of a point value.
-
-**Note:** Duplicate detection normalizes names (case-insensitive, strips punctuation).
-
-### Publications
-
-**Register:** `POST /declared/publication/register`
-
-```json
-{
-  "DOI": "10.1038/s41586-024-07487-2"
-}
-```
-
-Fetches metadata (title, authors, year, abstract) from Crossref and creates the entity. Returns 409 if already registered.
-
----
+**Before registering a subject, contributor or publication, read [meshes-and-metadata.md](references/meshes-and-metadata.md#metadata-registration).** A subject's `age_value` is in **seconds** (a 90-day-old rat is `7776000`): passing days is accepted silently and registers the wrong age. `weight` is in grams.
 
 ## Electrophysiology Protocol Validation
 
