@@ -1,6 +1,6 @@
 ---
 name: obi-sandbox
-description: How to run code in the OBI (Open Brain Institute) sandbox — which sandbox (pod) and kernel (Python process) a call runs in, running work in parallel, the ~30 s tool-call timeout and background jobs, and what to do with busy, stuck or unneeded kernels and sandboxes. Covers execute-python, execute-shell, list-sandboxes, list-kernels, interrupt-kernel, kill-kernel and kill-sandbox. Use before any long, parallel or multi-step sandbox work, when a call times out or reports a busy kernel, and before killing anything.
+description: How to run code in the OBI (Open Brain Institute) sandbox — which sandbox (pod) and kernel (Python process) a call runs in, running work in parallel, choosing and switching the sandbox's `profile` (size), a sandbox that is still starting, the ~30 s tool-call timeout and background jobs, and what to do with busy, stuck or unneeded kernels and sandboxes. Covers execute-python, execute-shell, list-sandboxes, list-kernels, interrupt-kernel, kill-kernel and kill-sandbox. Use before any long, parallel, memory/CPU-heavy or multi-step sandbox work, when a call times out, reports a busy kernel, or returns `status: "starting"`, and before killing anything.
 license: Apache-2.0
 ---
 
@@ -26,7 +26,7 @@ Which to use:
 
 - **Normal, sequential work:** omit both. Everything runs in the default kernel of the default sandbox, and state persists as you'd expect.
 - **Parallel work that keeps its own state** (e.g. one kernel per sub-agent, or a long job while you keep working): give each strand its own `kernel` name in the same sandbox. Cheap and fast.
-- **Work that must not compete for memory/CPU, needs a different size, or must survive another strand being killed:** use a separate `sandbox_number`. Costs a cold start and a billed pod.
+- **Work that must not compete for memory/CPU, needs a different size, or must survive another strand being killed:** use a separate `sandbox_number`. Costs a cold start and a billed pod. For the size itself, see "Sizing (`profile`)" below.
 
 A kernel runs one call at a time:
 
@@ -41,9 +41,40 @@ Managing kernels:
 - `kill-kernel` deletes one of your kernels and frees its memory; its variables are lost, files are kept, and the next call with that name starts fresh. Delete kernels you no longer need — idle ones still hold their memory until the sandbox stops.
 - Only your own (`mcp`) kernels can be interrupted or killed.
 
-**Killing a sandbox is the last resort.** `kill-sandbox` stops the pod with *every* kernel in it, including work from other conversations or clients, parallel sub-agents, or a research run sharing it. Prefer `interrupt-kernel` or `kill-kernel`; kill a sandbox only when it is broken, its token expired (see [[obi-sandbox-auth]]), or its size has to change. It refuses while the sandbox has busy or research-agent kernels — interrupt your own first, and pass `force: true` only after checking with the user. It never starts a sandbox that isn't running.
+**Killing a sandbox is the last resort.** `kill-sandbox` stops the pod with *every* kernel in it, including work from other conversations or clients, parallel sub-agents, or a research run sharing it. Prefer `interrupt-kernel` or `kill-kernel`; kill a sandbox only when it is broken, its token expired (see [[obi-sandbox-auth]]), or its size has to change (below). It refuses while the sandbox has busy or research-agent kernels — interrupt your own first, and pass `force: true` only after checking with the user. It never starts a sandbox that isn't running.
 
 For `get-sandbox-download-url` / `get-sandbox-upload-url`, pass the same `sandbox_number` as the call that wrote the file when the path is outside `~` (e.g. `/tmp`), just as for the project ids.
+
+## Sizing (`profile`)
+
+`execute-python` and `execute-shell` take an optional `profile`, fixed for as long as the sandbox keeps running:
+
+| `profile` | CPU | RAM | Cost |
+| --- | --- | --- | --- |
+| *(omitted)* | 1–2 | 2 GB | 1x |
+| `small` | 1 | 2 GB | 1x |
+| `medium` | 2 | 4 GB | 2x |
+| `large` | 2 | 8 GB | 3x |
+| `fullnode` | 4 | 16 GB, dedicated machine | 4x |
+
+Cost is relative credits per unit of time, charged to the project the sandbox runs in.
+
+- Omit `profile` unless the work needs more. Omitting it uses whichever sandbox is already running for that `sandbox_number`, or the default size (1–2 CPU, 2 GB) if none is.
+- Pick the smallest size that fits. Ask the user before `fullnode` — its node can take a few minutes to come up (see "Sandbox startup" below).
+- Signs a bigger size is needed: `MemoryError`, `Killed`, a kernel that dies or restarts mid-run, or loading a circuit or dataset close to the current RAM.
+- **Switching size:** a running sandbox keeps its size — asking for a different `profile` fails before any code runs, and the error names the running size. To switch: ask the user (killing the sandbox loses every kernel in it, per "Killing a sandbox is the last resort" above, plus `/tmp`; `~` is kept), save anything needed to `~` first, then `kill-sandbox` and retry with the new `profile`. To keep the running sandbox instead, retry without `profile`.
+- **Checking the actual limits** from inside the sandbox: `cat /sys/fs/cgroup/memory.max /sys/fs/cgroup/cpu.max` — `memory.max` is bytes (or `max` on a dedicated machine), `cpu.max` is `<quota> <period>` (e.g. `200000 100000` = 2 CPUs). `nproc`, `free`, and `os.cpu_count()` report the whole machine, not the sandbox's limit.
+
+## Sandbox startup
+
+A call can return `status: "starting"` instead of running: nothing executed yet. The result's `startup` field has:
+
+- `phase` — where the start has got to (e.g. waiting for a machine, downloading the image, starting the server);
+- `waited_seconds` — how long it has been starting;
+- `new_machine` — whether a new machine is being added (typical for a first `fullnode` start; can take a few minutes in total);
+- `retry_after_seconds` — how long to wait before calling again.
+
+Wait about `retry_after_seconds`, then call the same tool again with the same arguments — the start carries on by itself between calls. Do not call `kill-sandbox`: that throws the progress away and starts a new attempt from scratch. Tell the user it is starting if this takes more than one retry.
 
 ## Long-running work: the ~30 s tool-call timeout
 
