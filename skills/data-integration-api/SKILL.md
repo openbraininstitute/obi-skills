@@ -144,7 +144,7 @@ Returns the computed metrics for a morphology.
 
 **Content-Type:** `multipart/form-data`
 
-> **2 GB per-file limit.** The infrastructure in front of obi-one rejects any single uploaded file above 2 GB before it reaches the app, so the error is not descriptive. For circuits with larger files, use [Large Circuits](#large-circuits-2-gb-remote-validation) below.
+> **2 GB per-file limit.** The infrastructure in front of obi-one rejects any single uploaded file above 2 GB before it reaches the app, so the error is not descriptive. For circuits with larger files, use [Large Circuits](#large-circuits--2-gb-remote-validation) below.
 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
@@ -232,7 +232,7 @@ vlab_id    = os.environ.get("OBI_VLAB_ID", "")
 project_id = os.environ.get("OBI_PROJECT_ID", "")
 
 client = Client(
-    token_manager=TokenFromEnv("OBI_ACCESS_TOKEN"),
+    token_manager=TokenFromEnv("OBI_ACCESS_TOKEN"),  # see [[parameter-scan]], "Tokens in the snippets"
     project_context=ProjectContext(virtual_lab_id=vlab_id, project_id=project_id),
     environment=os.environ.get("OBI_ENVIRONMENT", "production"),
 )

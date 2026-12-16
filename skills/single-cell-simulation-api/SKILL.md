@@ -328,6 +328,7 @@ from entitysdk.client import Client
 from entitysdk.common import ProjectContext
 from entitysdk.models import MEModel
 from entitysdk.staging.memodel import stage_sonata_from_memodel
+from entitysdk.token_manager import TokenFromEnv
 
 me_dir = Path("/home/jovyan/<topic>/me-model")   # not /tmp — see "Working directory"
 me_dir.mkdir(parents=True, exist_ok=True)
@@ -338,7 +339,7 @@ client = Client(
     project_context=ProjectContext(
         virtual_lab_id=os.environ["OBI_VLAB_ID"], project_id=os.environ["OBI_PROJECT_ID"]
     ),
-    token_manager=os.environ["OBI_ACCESS_TOKEN"],
+    token_manager=TokenFromEnv("OBI_ACCESS_TOKEN"),  # see [[parameter-scan]], "Tokens in the snippets"
 )
 memodel = client.get_entity(entity_id="<memodel-uuid>", entity_type=MEModel)
 stage_sonata_from_memodel(client=client, memodel=memodel, output_dir=me_dir)

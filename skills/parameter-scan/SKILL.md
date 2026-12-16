@@ -117,8 +117,12 @@ Returns `{ task_type, config_id, activity_id, job_id }`. Launch each coordinate 
 
 ### 5. Poll / stream
 
-- `GET /api/obi-one/declared/task/<job_id>` — job status
-- `GET /api/obi-one/declared/task/<job_id>/stream` — NDJSON progress stream
+- `GET /api/obi-one/declared/task/<job_id>` — job status. **Use this one:** one short request per check fits the ~30 s limit of a tool call. Check again in a later call, not with `sleep()` in the same one.
+- `GET /api/obi-one/declared/task/<job_id>/stream` — NDJSON progress stream, for code that can keep a connection open, e.g. a background process (see [[obi-sandbox]]).
+
+### Tokens in the snippets
+
+The snippets in this and the workflow skills read `OBI_ACCESS_TOKEN`. The sandbox sets it when it starts, and it expires an hour later. After the exchange of [[obi-sandbox-auth]] (Trigger 1), mint a fresh token whenever you need one (Trigger 2) and store it in `os.environ["OBI_ACCESS_TOKEN"]`. entitysdk's `TokenFromEnv("OBI_ACCESS_TOKEN")` reads the variable on every request, so a client picks up the new token; rebuild `requests` headers made from the old one.
 
 ## Critical: Campaign ID ≠ Launchable Config ID
 
@@ -161,8 +165,10 @@ This is the single most common mistake:
 
 ```bash
 curl -s -w '\nHTTP %{http_code}\n' -X POST -H "Authorization: Bearer $OBI_ACCESS_TOKEN" \
-  https://cell-a.openbraininstitute.org/api/auth-manager/v1/refresh-token-id
+  https://<obi-host>/api/auth-manager/v1/refresh-token-id
 ```
+
+`<obi-host>` is `cell-a.openbraininstitute.org` on production and `staging.cell-a.openbraininstitute.org` on staging.
 
 If it returns `200` and the task runs on cluster resources (an e-model optimization, or a circuit simulation of more than 20 neurons), the login is fine and the missing piece is the user's offline-access consent: follow [[obi-sandbox-auth]], Trigger 3, then retry.
 
