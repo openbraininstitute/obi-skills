@@ -11,7 +11,7 @@ license: Apache-2.0
 > - [[obi-links]] — link every campaign, config, and generated entity handed to the user.
 > - [[obi-logbook]] — record the scientific design of the scan (what was varied and why), not the grid mechanics.
 >
-> **Workflow skills that defer to this one:** [[obi-circuit-simulation]], [[single-cell-simulation-api]], [[ion-channel-api]], [[skeletonization-api]], [[circuit-extraction]], [[build-synaptome]], [[synapse-parameterization]], [[em-synapse-mapping]], [[emodel-building]], [[connectivity-matrix-extraction]], [[ephys-efeature-extraction]].
+> **Workflow skills that defer to this one:** [[obi-circuit-simulation]], [[single-cell-simulation-api]], [[ion-channel-api]], [[skeletonization-api]], [[circuit-extraction]], [[circuit-simplification]], [[build-synaptome]], [[synapse-parameterization]], [[em-synapse-mapping]], [[emodel-building]], [[connectivity-matrix-extraction]], [[ephys-efeature-extraction]].
 
 ## The core idea
 
@@ -65,6 +65,7 @@ The endpoint name is derived from the ScanConfig class name (CamelCase → kebab
 | Synaptome simulation | `/generated/me-model-with-synapses-circuit-simulation-scan-config-generate-grid` |
 | Ion channel model simulation | `/generated/ion-channel-model-simulation-scan-config-generate-grid` |
 | Circuit extraction | `/generated/circuit-extraction-scan-config-generate-grid` |
+| Circuit simplification | `/generated/circuit-simplification-scan-config-generate-grid` |
 | ME-model build | `/generated/me-model-build-scan-config-generate-grid` |
 | Ion channel fitting | `/generated/ion-channel-fitting-scan-config-generate-grid` |
 | Build synaptome | `/generated/me-model-synaptic-model-placement-scan-config-generate-grid` |
@@ -140,6 +141,7 @@ This is the single most common mistake:
 | Synaptome simulation | `single_neuron_synaptome_simulation_execution` | launch |
 | Ion channel model simulation | `ion_channel_model_simulation_execution` | launch |
 | Circuit extraction | `circuit_extraction` | launch |
+| Circuit simplification | `circuit_simplification` | launch |
 | ME-model build | `memodel_build` | launch |
 | Ion channel fitting | `ion_channel_fitting` | launch |
 | Build synaptome | `circuit_single_build` | launch |
