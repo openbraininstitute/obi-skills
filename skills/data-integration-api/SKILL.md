@@ -165,8 +165,8 @@ Returns the computed metrics for a morphology.
 | `experiment_date` | string | | ISO date |
 | `contributions` | JSON string | | `{"Agent Name": {"type": "person", "role": "..."}}` |
 | `publications` | JSON string | | `{"10.1234/doi": {"type": "..."}}` |
-| `overview_image` | file | | Pre-computed overview image (.png/.webp) |
-| `sim_designer_image` | file | | Simulation designer image (.png) |
+| `overview_image` | file | | Overview image (.png/.webp). Only generated automatically for small circuits (2-20 neurons); for larger circuits none is registered unless you provide one |
+| `sim_designer_image` | file | | Simulation designer image (.png). Never generated automatically; only registered if you provide it |
 | `authorized_public` | bool | | Make publicly visible (default: false). Keep `false` unless the user is a maintainer (see Important Rules) |
 | `dry_run` | bool | | Validate without registering (default: false) |
 
@@ -199,6 +199,8 @@ Re-triggers validation for a draft circuit. Pass `force=true` to re-validate act
 **Endpoint:** `POST /declared/circuit/{circuit_id}/generate-assets?force=false`
 
 Generates compressed circuit and connectivity matrices for an active circuit.
+
+Asset generation takes time for large circuits: the compressed archive is created last and can take hours. Tell the user to wait for it, and do not re-trigger asset generation while the job is still running (check with `GET /declared/task/{job_id}`). Only if the job has ended and the compressed archive is still missing, look at why it ended first (job status and logs, e.g. the job hit its time limit during compression). Fix the cause or tell the user, and only then call this endpoint again: it generates what is missing, and `force=true` regenerates everything.
 
 ### Modifying a circuit
 
@@ -301,7 +303,9 @@ Then poll `lifecycle_status` on the Circuit (`draft` → `active` or `disqualifi
 - If starting validation fails, the `draft` circuit stays registered: retry `POST /declared/circuit/{id}/validate?generate_assets=true` rather than re-registering (the name already exists).
 - `dry_run` does not run full SONATA validation (MOD/HOC checks); a circuit can still end up `disqualified` and needs fixing and re-registration (or `force=true` re-validation).
 - Client-side metadata computation still loads node properties into memory, so very large circuits can still hit memory limits.
-- Circuit customization (`/declared/circuit/customize`) has the same 2 GB per-file limit and no workaround yet. Say so explicitly if asked.
+- Errors to recognize: the endpoint returns 422 with `validation_errors`; the SDK raises one `ValueError` listing all errors.
+- Circuit customization (`/declared/circuit/customize`) has the same 2 GB per-file limit. For larger overrides use `customize_circuit_with_remote_validation` (see [[circuit-customization]]).
+- Tasks that register circuits internally (e.g. circuit extraction) still validate in-process. Do not promise the remote flow for them.
 
 ---
 
