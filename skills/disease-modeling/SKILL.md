@@ -1,12 +1,12 @@
 ---
 name: disease-modeling
-description: Claude Chat / Claude Desktop specific — end-to-end autonomous workflow for modeling a disease or neurological condition (Alzheimer's, Parkinson's, epilepsy, etc.) using a small microcircuit from the Open Brain Institute (OBI) platform. Covers literature search, scientific parametrization, and orchestrating the modify → register → simulate → analyze → present pipeline, plus unprompted logbook maintenance. For all circuit/simulation platform mechanics, this skill defers to [[obi-circuit-simulation]] (how to find, stage, and simulate a circuit, and what the outputs look like) and [[data-integration-api]] (how to modify and register a circuit) — read those skills alongside this one. Invoke whenever the user asks to model any disease with a microcircuit, or to run an end-to-end disease-modeling workflow on OBI.
+description: End-to-end autonomous workflow for modeling a disease or neurological condition (Alzheimer's, Parkinson's, epilepsy, etc.) using a small microcircuit from the Open Brain Institute (OBI) platform. Covers literature search, scientific parametrization, and orchestrating the modify → register → simulate → analyze → present pipeline, plus unprompted logbook maintenance. For all circuit/simulation platform mechanics, this skill defers to [[obi-circuit-simulation]] (how to find, stage, and simulate a circuit, and what the outputs look like) and [[data-integration-api]] (how to modify and register a circuit) — read those skills alongside this one. Invoke whenever the user asks to model any disease with a microcircuit, or to run an end-to-end disease-modeling workflow on OBI.
 license: Apache-2.0
 ---
 
 # Disease Modeling — End-to-End Skill
 
-> **Scope: Claude Chat / Claude Desktop only.** This skill relies on Claude Chat's tool set — `bash_tool`, `create_file`, `present_files` — and the OBI MCP server. It should not be assumed to apply to other Claude surfaces.
+> **Scope:** This skill works in any AI client connected to the OBI MCP server. Clients differ in their search, file, and display tools: check which ones are available, and follow [[chat-obi-sandbox-bridge]] for host-specific file transfers.
 
 > **Platform mechanics live in [[obi-circuit-simulation]] and [[data-integration-api]].** This skill is the scientific/process layer: what question to ask, what literature to gather, how to sequence the workflow. For *how* to actually find/download a circuit or configure/run/poll a simulation, read and follow [[obi-circuit-simulation]]; for *how* to modify and register a circuit, follow [[data-integration-api]] — do not duplicate that mechanical detail here.
 
@@ -38,8 +38,8 @@ This default is steered by dialogue with the user — if they specify a particul
 
 Before starting, verify:
 
-1. **OBI MCP server is connected** — `{obi}:execute-python` must be available. If not, tell the user to connect the OBI MCP server in their Claude Desktop settings.
-2. **The OBI file-transfer host is allowed** in the Anthropic sandbox (needed to `curl` files from the OBI sandbox into the Anthropic sandbox). Only the OBI JupyterHub host is needed: if a `curl` step fails with "Host not in allowlist", tell the user to keep egress restricted and add `jupyterhub.openbrainplatform.com` (or `jupyterhub.staging.openbrainplatform.com` on staging) under **Settings → Capabilities → Additional allowed domains** — see [[chat-obi-sandbox-bridge]]. Never suggest "All domains" or a wildcard.
+1. **OBI MCP server is connected** — `{obi}:execute-python` must be available. If not, follow [[connect-obi]].
+2. **A route for delivering files** — check how this client can hand plots and the logbook to the user, per [[chat-obi-sandbox-bridge]]. If it cannot transfer files, give JupyterLab links instead (see [[obi-links]]); this does not block the scientific work.
 
 ---
 
@@ -92,17 +92,19 @@ status: in-progress
 ## Next Steps
 ```
 
-Create and append to it via `{obi}:execute-python`, never via `bash_tool`/the Anthropic sandbox — the Anthropic sandbox only ever sees the logbook at the very end (Step 4), when it's bridged over for presentation. Never wait until the end to fill it in.
+Create and append to it via `{obi}:execute-python`, never with the client's own shell or file tools — the client only receives a copy at the very end (Step 4), for presentation. Never wait until the end to fill it in.
 
 ---
 
 ## Step 1 — Literature Search
 
-Use Claude's **built-in** search tools — do **not** assume any external search MCP (e.g. Exa) is available:
+Use whichever search tools this client provides — do **not** assume a particular search tool or MCP (e.g. Exa) is available:
 
 - **Web search** — for broad queries (e.g. "Alzheimer's microcircuit ion channel changes", "Parkinson's dopaminergic burst firing model", "epilepsy interneuron loss hippocampus")
-- **Web fetch** — to read a specific paper URL the user provides or you find
-- **Research mode** — for a deep multi-source literature review (takes 5–10 min, use when high confidence in results is needed)
+- **Page or document fetch** — to read a specific paper URL the user provides or you find
+- **Deep research**, if the client offers it — for a multi-source literature review when high confidence in results is needed
+
+If no search tool is available, say so and ask the user for the papers or parameter values. Never fill the gap with unsourced values.
 
 **Target parameter categories** (adapt to the disease at hand, what the user specified, and the circuit available):
 
@@ -173,32 +175,14 @@ Save all analysis code to `{topic_dir}/code/` for reproducibility.
 
 ---
 
-## Step 4 — Bridge Plots to User and Present Logbook
+## Step 4 — Deliver Plots and Present Logbook
 
-For each plot, bridge from the OBI sandbox to the Anthropic sandbox using the pattern from [[chat-obi-sandbox-bridge]]:
-
-```
-# 1. Get a fetch link — use the actual topic_dir path
-{obi}:get-sandbox-download-url(path="<TOPIC_DIR>/plots/comparison.png")
-# -> { download_url: "...", fetch_url: "https://jupyterhub.openbrainplatform.com/...", expires_in_seconds: 300 }
-```
-
-```bash
-# 2. bash_tool — pull into Anthropic sandbox; write the curl yourself with the full fetch_url
-curl -sS "https://jupyterhub.openbrainplatform.com/<path-and-ticket-from-fetch_url>" \
-     -o /mnt/user-data/outputs/comparison.png
-```
-
-```
-# 3. present_files
-present_files(filepaths=["/mnt/user-data/outputs/comparison.png"])
-```
-
-Repeat for every plot. Then finalize the logbook **on EFS** (its canonical location — see Step 0), and only then bridge the finished file over for presentation:
+First finalize the logbook **on EFS** (its canonical location — see Step 0):
 
 ```python
-# {obi}:execute-python — finalize logbook, still on EFS at topic_dir
-with open(logbook_path, "a") as f:
+# {obi}:execute-python — finalize logbook, on EFS at topic_dir
+topic_dir = "<TOPIC_DIR>"
+with open(f"{topic_dir}/logbook.md", "a") as f:
     f.write("""
 ## Results Summary
 - Control: ...
@@ -210,25 +194,9 @@ with open(logbook_path, "a") as f:
 """)
 ```
 
-```
-# {obi}:get-sandbox-download-url — bridge the finished logbook, same pattern as plots
-{obi}:get-sandbox-download-url(path="<TOPIC_DIR>/logbook.md")
-```
+Then deliver every plot and the finished `logbook.md` to the user with [[chat-obi-sandbox-bridge]]. That skill selects the right transfer and presentation steps for the current client; do not assume a particular shell, output directory, or file-presentation tool. If the client cannot receive files, give the JupyterLab links.
 
-```bash
-# bash_tool
-curl -sS -H "Authorization: Bearer <token>" "<url>" \
-     -o /mnt/user-data/outputs/logbook.md
-```
-
-```
-present_files(filepaths=[
-    "/mnt/user-data/outputs/comparison.png",
-    "/mnt/user-data/outputs/logbook.md"
-])
-```
-
-The copy in `/mnt/user-data/outputs` is a presentation-only snapshot — it's fine that it resets between conversations, since the canonical, persistent copy always lives on EFS at `{topic_dir}/logbook.md` and survives independently.
+Any copy delivered to the client is a presentation-only snapshot. The canonical, persistent logbook always lives on EFS at `{topic_dir}/logbook.md`.
 
 ---
 
@@ -236,11 +204,9 @@ The copy in `/mnt/user-data/outputs` is a presentation-only snapshot — it's fi
 
 - **Always cite literature** for every biophysical parameter used. Never apply a change without a reference.
 - **Log the science, not the plumbing** — per [[obi-logbook]]. The logbook records the mechanism, parameters, protocol, numbers, and interpretation; never endpoints, tokens, sandbox restarts, or workarounds.
-- **Simulations run on OBI, not in the Anthropic sandbox.** The Anthropic sandbox is for light glue work (curl, file bridging) only — the logbook itself is written and appended to on EFS (`{topic_dir}/logbook.md`) via `{obi}:execute-python`, and only bridged to the Anthropic sandbox as a final snapshot for presentation (Step 4).
+- **Simulations run on OBI, not in the client's own environment.** Use the client's tools only for light glue work such as file transfers. The logbook itself is written and appended to on EFS (`{topic_dir}/logbook.md`) via `{obi}:execute-python`, and only copied to the client as a final snapshot for presentation (Step 4).
 - **Save all code** you write to `{topic_dir}/code/` for reproducibility.
-- **One file per `get-sandbox-download-url` call.** For multiple plots, call it once per file or `tar` them first.
-- **Tokens are short-lived** — fetch the download URL immediately before curling; do not cache across turns.
-- **If curl fails** with "Host not in allowlist" — tell the user to add only `jupyterhub.openbrainplatform.com` (staging: `jupyterhub.staging.openbrainplatform.com`) under **Settings → Capabilities → Additional allowed domains**, keeping egress otherwise restricted.
+- **File transfers** — follow [[chat-obi-sandbox-bridge]] for transfer limits, short-lived links, and blocked-network errors.
 - **Split long operations into separate tool calls** — e.g. copy and modify a circuit in separate `execute-python` calls so a transient sandbox timeout doesn't lose both steps.
 - **If `execute-python` or `execute-shell` time out**, the code usually keeps running in its kernel: check with `{obi}:list-kernels` and stop it with `{obi}:interrupt-kernel` rather than re-running it. Only if the sandbox itself is broken, call `{obi}:kill-sandbox` — it stops every kernel in it; the next `execute-python` call cold-starts a fresh one. A call returning `status: "starting"` is not stuck either — wait and call again, don't `kill-sandbox` it. See [[obi-sandbox]].
 - **No fixed plot layout is required** — pick whichever comparison best demonstrates the effect under study; don't feel bound to reproduce any specific figure template.
@@ -309,6 +275,6 @@ In the Step 4 presentation message, the three things worth linking are:
 
 - **The entities** — `https://{domain}/app/entity/{id}` for the source circuit, the registered modified circuit, and the simulation campaigns for both the control and the perturbed condition. Link them at first mention in the summary, and link the id cells in the logbook's provenance table.
 - **The launched campaigns** — `https://{domain}/app/virtual-lab/{vlab_id}/{project_id}/workflows?tactivity=simulate&ttype={simulation_type}`, with `{simulation_type}` matching the circuit's scale (`small_microcircuit_simulation` for the small circuits this skill favours; see [[obi-links]] for the full table). Both parameters are required.
-- **The sandbox files** — plots, result files, and `logbook.md`: take the `download_url` already fetched for the bridging step and swap `/files/` for `/lab/tree/`, keeping the rest of the path (`home/jovyan` included). Give the link *alongside* the bridged file, not instead of it — the artifact is what the user reads, the link is how they get back to the original.
+- **The sandbox files** — plots, result files, and `logbook.md`: take the `download_url` returned by `{obi}:get-sandbox-download-url` and swap `/files/` for `/lab/tree/`, keeping the rest of the path (`home/jovyan` included). Give the link *alongside* the delivered file, not instead of it (unless the client cannot receive files) — the delivered copy is what the user reads, the link is how they get back to the original.
 
 The logbook itself keeps entity links and plain output paths; JupyterLab URLs, download URLs, and tokens stay out of it.

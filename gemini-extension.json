@@ -1,6 +1,6 @@
 {
   "name": "open-brain-institute",
-  "version": "0.1.8",
+  "version": "0.1.9",
   "description": "Build, simulate and analyze neuron and circuit models on the Open Brain Institute platform, with literature grounding and reproducible results.",
   "mcpServers": {
     "obi": {

@@ -2,7 +2,7 @@
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "open-brain-institute",
   "displayName": "Open Brain Institute",
-  "version": "0.1.8",
+  "version": "0.1.9",
   "description": "Build, simulate and analyze neuron and circuit models on the Open Brain Institute platform, with literature grounding and reproducible results.",
   "author": { "name": "Open Brain Institute", "url": "https://www.openbraininstitute.org" },
   "logo": "assets/logo.png",
