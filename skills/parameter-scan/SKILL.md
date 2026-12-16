@@ -44,6 +44,10 @@ Read from the environment, never from memory. See [[virtual-lab-manager-api]].
 
 Base URLs: `https://staging.cell-a.openbraininstitute.org` / `https://cell-a.openbraininstitute.org`.
 
+### Tokens in the snippets
+
+The snippets in this and the workflow skills read `OBI_ACCESS_TOKEN`. The sandbox sets it when it starts, and it expires an hour later. After the exchange of [[obi-sandbox-auth]] (Trigger 1), mint a fresh token whenever you need one (Trigger 2) and store it in `os.environ["OBI_ACCESS_TOKEN"]`. entitysdk's `TokenFromEnv("OBI_ACCESS_TOKEN")` reads the variable on every request, so a client picks up the new token; rebuild `requests` headers made from the old one.
+
 ## The scan REST flow (launch-system-backed tasks)
 
 ### 0. (Optional) Preview the grid size before generating
@@ -119,10 +123,6 @@ Returns `{ task_type, config_id, activity_id, job_id }`. Launch each coordinate 
 
 - `GET /api/obi-one/declared/task/<job_id>` — job status. **Use this one:** one short request per check fits the ~30 s limit of a tool call. Check again in a later call, not with `sleep()` in the same one.
 - `GET /api/obi-one/declared/task/<job_id>/stream` — NDJSON progress stream, for code that can keep a connection open, e.g. a background process (see [[obi-sandbox]]).
-
-### Tokens in the snippets
-
-The snippets in this and the workflow skills read `OBI_ACCESS_TOKEN`. The sandbox sets it when it starts, and it expires an hour later. After the exchange of [[obi-sandbox-auth]] (Trigger 1), mint a fresh token whenever you need one (Trigger 2) and store it in `os.environ["OBI_ACCESS_TOKEN"]`. entitysdk's `TokenFromEnv("OBI_ACCESS_TOKEN")` reads the variable on every request, so a client picks up the new token; rebuild `requests` headers made from the old one.
 
 ## Critical: Campaign ID ≠ Launchable Config ID
 
