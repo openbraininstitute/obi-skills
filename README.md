@@ -38,6 +38,27 @@ Example install with the skills CLI (if you use it):
 npx skills add openbraininstitute/obi-skills
 ```
 
+# Sign-in and data
+
+The plugin is a client for your own OBI account. It contains instructions (Markdown) and one connection, to OBI's hosted MCP server. It has no hooks, scripts or programs that run on your computer.
+
+| What | Where it goes |
+| --- | --- |
+| Sign-in | You sign in on OBI's own page with OAuth (client ID `obi-mcp`). The plugin never asks for a password or API key. |
+| Your requests to OBI tools | OBI's MCP server at `cell-a.openbraininstitute.org`, with your account's permissions |
+| Code, files, results and logbooks | Your OBI sandbox and project. Models and results you register are stored in the project you are working in. |
+| Files moved between the chat and OBI | OBI's file host, `jupyterhub.openbrainplatform.com`, through a link for one file that expires after about five minutes. Only files used in your task are moved. |
+| Literature and documentation searches | The search tools of your AI assistant, and the `context7` documentation server if you have connected it. These are not OBI services. |
+| Missing Python packages | Installed inside the OBI sandbox from PyPI or OBI's GitHub repositories |
+
+**Access tokens.** OBI gives its sandbox an access token that lasts one hour. The skills exchange it for a login stored by OBI's authentication service, so that longer work can continue. The tokens and the ID of the stored login are used inside the sandbox. The skills tell the assistant never to print them in the conversation or write them to a file or logbook.
+
+**Long-lived access.** Circuit simulations of more than 20 neurons in NEURON, and e-model optimization, run on OBI's cluster and can outlast your login. Before the first one, you are asked to allow offline access on OBI's sign-in page. The assistant cannot do this for you. You can review and remove the access you have granted under Applications in your [OBI account page](https://cell-a.openbraininstitute.org/auth/realms/SBO/account).
+
+**Credits.** Simulations and other jobs use the credits of your OBI project. The skills tell the assistant to show you the estimated cost and wait for your go-ahead before every launch.
+
+See OBI's [privacy policy](https://www.openbraininstitute.org/privacy) and [terms](https://www.openbraininstitute.org/terms).
+
 # Google Antigravity and Gemini CLI
 
 Install from [`openbraininstitute/obi-skills-antigravity`](https://github.com/openbraininstitute/obi-skills-antigravity), which packages these skills for both.

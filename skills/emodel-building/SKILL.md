@@ -259,7 +259,7 @@ Observed on production 2026-12: about 20 credits for one child config (2 generat
 Before launching, in this order:
 
 1. **Estimate and ask.** Show the user the estimated cost and get their go-ahead, as for any launch.
-2. **Offline-access consent.** Optimization always runs on cluster resources, so follow [[obi-sandbox-auth]], Trigger 3: show the consent link, wait for the user to confirm they completed it, check `/v1/offline-token-id`, and launch with a token minted from that offline id. Without consent, launch returns 500 "Failed to submit task job" even when other launches work.
+2. **Offline-access consent.** Optimization always runs on cluster resources, so follow [[obi-sandbox-auth]], Trigger 3: show the consent link, wait for the user to confirm they completed it, confirm with `obi_offline_login()`, and launch with `obi_token(offline=True)`. Without consent, launch returns 500 "Failed to submit task job" even when other launches work.
 
 If launch still returns 500 "Failed to submit task job" after consent, follow [[parameter-scan]], section "When /task/launch returns 500" (`#when-tasklaunch-returns-500`).
 
