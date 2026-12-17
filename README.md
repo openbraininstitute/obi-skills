@@ -38,6 +38,10 @@ Example install with the skills CLI (if you use it):
 npx skills add openbraininstitute/obi-skills
 ```
 
+# Google Antigravity and Gemini CLI
+
+Install from [`openbraininstitute/obi-skills-antigravity`](https://github.com/openbraininstitute/obi-skills-antigravity), which packages these skills for both.
+
 # Claude plugin
 
 The `open-brain-institute` plugin bundles all skills above with the production OBI MCP server, registered as `obi` (`https://cell-a.openbraininstitute.org/api/agent-ts/mcp`). (You may also see this server called `neuroagent`; it is the same server.) The plugin is distributed through this repository, which doubles as a plugin marketplace named `obi`.
@@ -69,9 +73,11 @@ Third-party marketplaces do not auto-update by default.
 
 Whenever a skill or the MCP config changes, bump `version` in [`.claude-plugin/plugin.json`](./.claude-plugin/plugin.json) in the same PR; installed copies are cached by version. Keep the plugin name `open-brain-institute` so an update replaces the old version instead of adding a second plugin.
 
-Use the same version in `plugin.json`, `.antigravity-plugin/plugin.json` and `gemini-extension.json`.
+Use the same version in the root `plugin.json` (the OpenAI package).
 
-Keep the body of each `SKILL.md` (everything after the frontmatter) under 24,000 bytes: Google Antigravity ignores the rest. Move detail into `skills/<name>/references/*.md`, and say in `SKILL.md` when to read it. `agy plugin validate .` reports any skill over the limit.
+Keep files for other AI tools out of this repository: the Claude plugin directory refuses a version that contains file types or settings files it does not accept. The Google files live in [`obi-skills-antigravity`](https://github.com/openbraininstitute/obi-skills-antigravity), which copies the skills and version from `main` every hour.
+
+Keep the body of each `SKILL.md` (everything after the frontmatter) under 24,000 bytes: Google Antigravity ignores the rest. Move detail into `skills/<name>/references/*.md`, and say in `SKILL.md` when to read it. The sync to `obi-skills-antigravity` stops if a skill is over the limit.
 
 To test a branch before merging, run `claude --plugin-dir .` from a checkout, or `/plugin marketplace add openbraininstitute/obi-skills#<branch>`.
 
