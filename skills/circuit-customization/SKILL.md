@@ -71,7 +71,7 @@ The parent **must** have `lifecycle_status = active` — only validated circuits
 | `description` | string (form) | | Description (default: empty) |
 | `edges_files` | file[] | | Edge population H5 files (synapse modifications) |
 | `emodel_files` | file[] | | HOC e-model files |
-| `emodel_population_manifest` | string (form, JSON) | | Maps HOC filename → population name, e.g. `{"MyCell.hoc": "my_population"}`, for per-population placement |
+| `emodel_population_manifest` | string (form, JSON) | | Maps HOC filename → population name, e.g. `{"MyCell.hoc": "my_population"}`. **Required for every HOC file** unless all biophysical populations share a single model directory (otherwise 422 listing the populations) |
 | `mechanism_files` | file[] | | MOD mechanism files |
 | `node_files` | file[] | | Node population H5 files |
 | `node_sets_file` | file | | SONATA node-set JSON file |
@@ -79,10 +79,14 @@ The parent **must** have `lifecycle_status = active` — only validated circuits
 
 **At least one override file is required** (otherwise 422).
 
+> **2 GB per-file limit.** Any single override file above 2 GB is rejected before it reaches obi-one, with no descriptive error. Use the SDK path in "Large Overrides (> 2 GB)" below.
+
 **Rules for combined uploads:**
 - When uploading nodes or edges **alongside a `circuit_config` override**, every uploaded file must be referenced in the config's `networks` section — that config is authoritative.
 - A `node_sets` upload **replaces** the file the circuit config references when it carries the same name; otherwise it is added and the config is repointed at it.
-- To place HOC files into a population-specific model directory, supply `emodel_population_manifest`.
+- HOC files go into the model directory of a biophysical population, so supply `emodel_population_manifest` for every HOC file (unless all biophysical populations share one model directory). A map entry for a virtual or unknown population is rejected.
+- With a `circuit_config` override, files of populations the new config no longer references are removed, including their folders. Uploaded nodes/edges may only introduce populations the config declares.
+- Point-neuron model files (`.json`, `.nestml`) cannot be overridden; only HOC and MOD files.
 
 ### Response
 
@@ -108,7 +112,50 @@ Before the entity is created, obi-one runs structural checks on the uploads and 
 - **edges** — each population must carry `source_node_id`, `target_node_id`, `edge_type_id`
 - **HOC / MOD / nodes / node_sets** — structural conformance and, for mechanisms, that they are not shadowing built-in NEURON mechanisms
 
-A failure here returns an HTTP error immediately (nothing is registered). Deeper SONATA conformance is checked by the async validation job that flips draft → active.
+A failure here returns an HTTP error immediately (nothing is registered): 422 with `validation_errors`, or a 500 with the raw error if the parent circuit cannot be read. Deeper SONATA conformance is checked by the async validation job that flips draft → active.
+
+## Large Overrides (> 2 GB)
+
+For any override file above 2 GB, use `customize_circuit_with_remote_validation` from `obi_one.db_sdk.registration.circuit.customize` instead of the endpoint. Use it in a platform notebook or the sandbox, where asset storage is mounted under `/data`. Check that the environment has an obi-one version that includes it.
+
+It runs the same structural checks as the endpoint (all errors raised together in one `ValueError`), stages the parent with the overrides applied, and registers the merged circuit via `register_circuit_with_remote_validation` (see [[data-integration-api]], "Large Circuits"). The result is `draft`, then remote validation, then remote asset generation. It returns `(circuit, job_id)`. Override files are local paths.
+
+```python
+from pathlib import Path
+from entitysdk import Client, LocalAssetStore, ProjectContext
+from obi_one.db_sdk.registration.circuit.customize import customize_circuit_with_remote_validation
+
+client = Client(
+    environment=environment,
+    project_context=ProjectContext(virtual_lab_id=..., project_id=...),
+    token_manager=token,
+    local_store=LocalAssetStore(prefix="/data"),  # symlink parent files instead of downloading
+)
+# obi_one_client: same httpx.Client as for registration (data-integration-api)
+
+circuit, job_id = customize_circuit_with_remote_validation(
+    client,
+    parent_circuit_id,  # or the parent Circuit entity
+    obi_one_client=obi_one_client,
+    name="my-customized-circuit",
+    description="...",
+    edge_overrides=[Path("edges.h5")],
+    # also: node_overrides, emodel_overrides, emodel_population_map (a dict, not JSON),
+    # mechanism_overrides, node_sets_override, circuit_config_override
+    dry_run=True,  # run first, then repeat with False
+)
+```
+
+Example notebook: `examples/obi_one/utils/customize_circuit_with_remote_validation.ipynb` in obi-one.
+
+**Gotchas:**
+- Without `local_store`, the whole parent is downloaded with no warning. Only acceptable for small parents.
+- The merged circuit is uploaded in full, including unchanged parent files, so expect long uploads for large parents.
+- The parent must be `active` (else `ParentCircuitNotActiveError`, a `ValueError`) and needs a brain region and subject to inherit. If the parent cannot be read, the original error is raised.
+- `dry_run=True` runs checks, staging and metadata computation, but registers nothing and does not contact the obi-one service.
+- Metadata is computed in the calling process. Use a larger sandbox or notebook allocation (up to 16 GB) for large circuits.
+- Override paths are not checked up front. A missing edge/node/node-sets file shows up as "not a valid HDF5 file" or invalid JSON, and a missing HOC/MOD/config file as `FileNotFoundError`. Check the paths first when users report these.
+- The full validation (MOD compilation, HOC instantiation, SONATA checks) still runs remotely and can disqualify the circuit.
 
 ---
 
