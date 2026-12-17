@@ -159,9 +159,11 @@ This is the single most common mistake:
 
 **Confirm it:**
 
-```bash
-curl -s -w '\nHTTP %{http_code}\n' -X POST -H "Authorization: Bearer $OBI_ACCESS_TOKEN" \
-  https://cell-a.openbraininstitute.org/api/auth-manager/v1/refresh-token-id
+```python
+import os, requests
+r = requests.post("https://cell-a.openbraininstitute.org/api/auth-manager/v1/refresh-token-id",
+                  headers={"Authorization": f"Bearer {os.environ['OBI_ACCESS_TOKEN']}"}, timeout=30)
+print(r.status_code, r.json().get("code"))   # never print the body: on 200 it contains a token id
 ```
 
 If it returns `200` and the task runs on cluster resources (an e-model optimization, or a circuit simulation of more than 20 neurons), the login is fine and the missing piece is the user's offline-access consent: follow [[obi-sandbox-auth]], Trigger 3, then retry.

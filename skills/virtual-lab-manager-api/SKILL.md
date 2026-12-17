@@ -121,12 +121,12 @@ Sending a pair the user is not a member of is a hard `403` ("User not authorized
 
 ## The virtual-lab-manager REST API
 
-Creating projects and moving credits have no dedicated tools — call the API directly from the sandbox with `execute-shell`.
+Creating projects and moving credits have no dedicated tools — call the API directly from the sandbox.
 
 **Base URL:** `https://<obi-host>/api/virtual-lab-manager`
 **Full spec:** `<base>/openapi.json` — fetch it when you need a request body shape rather than guessing. Responses are wrapped as `{"message": ..., "data": ...}`.
 
-**Auth:** `Authorization: Bearer <token>` with a token minted per [[obi-sandbox-auth]]. No vlab/project headers — the path carries them.
+**Auth:** `Authorization: Bearer <token>` with a token minted per [[obi-sandbox-auth]], which also shows how to run the `curl` examples below with `$TOKEN` set and never printed. No vlab/project headers — the path carries them.
 
 ### Reading
 
