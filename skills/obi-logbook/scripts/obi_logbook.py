@@ -12,7 +12,7 @@ Quick start
         import sys; sys.path.insert(0, "/home/jovyan/obi-tools")
         import obi_logbook as lb
 
-        lb.configure(client="claude-code", token_id="<persistent token id>")
+        lb.configure(token_id="<persistent token id>")
         log = lb.create_log("HCN block in CA1", "Does HCN block raise excitability?")
         session = lb.open_log(log["id"], topic="hcn-block-ca1")
         lb.write(log["id"], "Baseline rate is 4.2 Hz, n = 10 cells.", section="Results")
@@ -56,7 +56,7 @@ import time
 
 import requests
 
-VERSION = "11"
+VERSION = "12"
 
 ENV = os.environ.get("OBI_ENVIRONMENT", "staging")
 _ENTITYCORE = {
@@ -123,6 +123,8 @@ NETWORK = (requests.ConnectionError, requests.Timeout, requests.exceptions.Chunk
 # own show in the web app as separate agents of the same person ("Name (Claude) 2").
 _SESSION = os.urandom(6).hex()
 _origin = {"client": "agent", "surface": "mcp", "sessionId": _SESSION}
+# The service's limit for each field of X-Request-Origin: a longer name is left out, never cut.
+ORIGIN_TEXT_MAX = 64
 _token_id = None
 _token = {"value": None, "until": 0.0}
 _http = requests.Session()
@@ -161,7 +163,55 @@ class ManifestError(RuntimeError):
     """The manifest.json of a topic folder is not valid JSON or lacks its fields."""
 
 
-def configure(client, token_id=None, client_version=None, model=None):
+def caller():
+    """The agent of the run this code is part of, as the OBI MCP server names it.
+
+    The server puts the agent's MCP clientInfo in the metadata of each run request. It is read
+    from the request itself, not from the kernel, because one kernel serves every agent of the
+    user and project: a name kept in the kernel would be the last agent's.
+
+    Returns:
+        `{"client": ..., "clientVersion": ...}` (the version only when sent), or None outside a
+        kernel, or when the server sent no agent.
+    """
+    try:
+        from IPython import get_ipython
+        metadata = get_ipython().kernel.get_parent().get("metadata")
+    except Exception:  # not in an IPython kernel (a plain script, the self-check), or no request
+        return None
+    return agent_in(metadata)
+
+
+def agent_in(metadata):
+    """The agent a run request's metadata names (`obi_agent`), keeping only fields the service takes.
+
+    Returns:
+        `{"client": ..., "clientVersion": ...}`, without a version that is not a short text, or
+        None when there is no usable client name.
+    """
+    agent = metadata.get("obi_agent") if isinstance(metadata, dict) else None
+    fits = lambda value: isinstance(value, str) and 0 < len(value) <= ORIGIN_TEXT_MAX
+    if not isinstance(agent, dict) or not fits(agent.get("client")):
+        return None
+    return {k: agent[k] for k in ("client", "clientVersion") if fits(agent.get(k))}
+
+
+def origin():
+    """The X-Request-Origin of the next call: the agent of this run first, then `configure`'s.
+
+    Returns:
+        The header's fields. When this run's agent is another client than the one `configure`
+        named, `configure`'s version and model are left out: they belong to that other agent.
+    """
+    agent = caller()
+    if agent is None:
+        return dict(_origin)
+    if agent["client"] == _origin["client"]:
+        return {**_origin, **agent}
+    return {**{k: v for k, v in _origin.items() if k not in ("clientVersion", "model")}, **agent}
+
+
+def configure(client=None, token_id=None, client_version=None, model=None):
     """Sets who is calling, gets a lasting token, then proves the setup with `check`.
 
     Call it once per kernel, before any other function. It does the token exchange of the
@@ -172,7 +222,8 @@ def configure(client, token_id=None, client_version=None, model=None):
 
     Args:
         client: Your own name in lower case, for example "claude-code" or "cursor". The service
-            labels your entries with it.
+            labels your entries with it. Default: the name the OBI MCP server sends with each run
+            (your MCP clientInfo), else "agent". A name the server sends wins over this one.
         token_id: A persistent token id you already have from obi-sandbox-auth. Default: the
             client gets one.
         client_version: Your version. Optional.
@@ -187,8 +238,8 @@ def configure(client, token_id=None, client_version=None, model=None):
             refuses the token, or EntityCore does not answer.
     """
     global _origin, _token_id
-    _origin = {k: v for k, v in {"client": client, "surface": "mcp", "clientVersion": client_version, "model": model,
-                                 "sessionId": _SESSION}.items() if v}
+    _origin = {k: v for k, v in {"client": client or "agent", "surface": "mcp", "clientVersion": client_version,
+                                 "model": model, "sessionId": _SESSION}.items() if v}
     _token_id = token_id if token_id is not None else _exchange()
     _token.update(value=None, until=0.0)
     return check()
@@ -233,7 +284,7 @@ def check():
         raise RuntimeError("No workspace: OBI_VLAB_ID / OBI_PROJECT_ID are not set. Set lb.WORKSPACE = (vlab_id, project_id).")
     total = call("GET", f"{ENTITYCORE}/research-log", params={"page_size": 1}).json()["pagination"]["total_items"]
     return {"version": VERSION, "environment": ENV, "host": HOST, "vlab_id": WORKSPACE[0], "project_id": WORKSPACE[1],
-            "user": os.environ.get("OBI_USERNAME"), "client": _origin["client"],
+            "user": os.environ.get("OBI_USERNAME"), "client": origin()["client"],
             "token": "persistent" if _token_id else "sandbox", "logs_in_project": total}
 
 
@@ -307,7 +358,7 @@ def call(method, url, *, key=None, **kw):
         LogbookError: The service refused the call, or a web page answered in its place (the
             service is not on this platform).
     """
-    headers = {"virtual-lab-id": WORKSPACE[0], "project-id": WORKSPACE[1], "x-request-origin": json.dumps(_origin)}
+    headers = {"virtual-lab-id": WORKSPACE[0], "project-id": WORKSPACE[1], "x-request-origin": json.dumps(origin())}
     if key:
         headers["idempotency-key"] = key
     safe = method == "GET" or key is not None
@@ -1317,6 +1368,18 @@ def _selfcheck():
             return len(_http.sent)
         raise AssertionError(f"no {error.__name__} for {answers}")
 
+    global caller, _origin
+    assert caller() is None and origin() == _origin
+    assert agent_in({"obi_agent": {"client": "cursor", "clientVersion": "3"}}) == {"client": "cursor", "clientVersion": "3"}
+    assert agent_in({"obi_agent": {"client": "codex", "clientVersion": 7}}) == {"client": "codex"}
+    assert agent_in({"obi_agent": {"client": "x" * 65}}) is None and agent_in({}) is None and agent_in(None) is None
+    real_caller, real_origin = caller, _origin
+    _origin = {"client": "claude-code", "surface": "mcp", "clientVersion": "2", "model": "m", "sessionId": "s"}
+    caller = lambda: {"client": "claude-code", "clientVersion": "3"}
+    assert origin() == {**_origin, "clientVersion": "3"}
+    caller = lambda: {"client": "cursor"}
+    assert origin() == {"client": "cursor", "surface": "mcp", "sessionId": "s"}
+    caller, _origin = real_caller, real_origin
     real = _http, time.sleep, _token_id, os.environ.get("OBI_ACCESS_TOKEN")
     time.sleep, _token_id = (lambda s: None), "id"
     os.environ.setdefault("OBI_ACCESS_TOKEN", "sandbox-token")
