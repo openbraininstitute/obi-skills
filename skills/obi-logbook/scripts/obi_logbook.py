@@ -164,51 +164,63 @@ class ManifestError(RuntimeError):
 
 
 def caller():
-    """The agent of the run this code is part of, as the OBI MCP server names it.
+    """The MCP client that started the run this code is part of.
 
-    The server puts the agent's MCP clientInfo in the metadata of each run request. It is read
-    from the request itself, not from the kernel, because one kernel serves every agent of the
-    user and project: a name kept in the kernel would be the last agent's.
+    The OBI MCP server puts the client's own name (its MCP clientInfo) in the metadata of each
+    run request, under `obi_mcp_caller`. It is read from that request, not from the kernel: one
+    kernel serves every agent of the user and project, so a name kept in the kernel would be the
+    last agent's.
 
     Returns:
-        `{"client": ..., "clientVersion": ...}` (the version only when sent), or None outside a
-        kernel, or when the server sent no agent.
+        `{"client": ..., "clientVersion": ...}`, the version only when sent. None outside an
+        IPython kernel (a plain script, the self-check) or when the run names no client.
     """
     try:
         from IPython import get_ipython
         metadata = get_ipython().kernel.get_parent().get("metadata")
     except Exception:  # not in an IPython kernel (a plain script, the self-check), or no request
         return None
-    return agent_in(metadata)
+    return caller_in(metadata)
 
 
-def agent_in(metadata):
-    """The agent a run request's metadata names (`obi_agent`), keeping only fields the service takes.
+def caller_in(metadata):
+    """Reads the MCP client from the metadata of a run request.
+
+    Args:
+        metadata: The request's metadata, as Jupyter gives it. Any shape is accepted.
 
     Returns:
-        `{"client": ..., "clientVersion": ...}`, without a version that is not a short text, or
-        None when there is no usable client name.
+        `{"client": ..., "clientVersion": ...}` from `obi_mcp_caller`. A field that is not text of
+        1 to ORIGIN_TEXT_MAX characters is left out, as the service would refuse it. None when
+        there is no usable client name.
+
+    Example:
+        >>> caller_in({"obi_mcp_caller": {"client": "cursor", "clientVersion": "3.1"}})
+        {'client': 'cursor', 'clientVersion': '3.1'}
     """
-    agent = metadata.get("obi_agent") if isinstance(metadata, dict) else None
+    caller = metadata.get("obi_mcp_caller") if isinstance(metadata, dict) else None
     fits = lambda value: isinstance(value, str) and 0 < len(value) <= ORIGIN_TEXT_MAX
-    if not isinstance(agent, dict) or not fits(agent.get("client")):
+    if not isinstance(caller, dict) or not fits(caller.get("client")):
         return None
-    return {k: agent[k] for k in ("client", "clientVersion") if fits(agent.get(k))}
+    return {k: caller[k] for k in ("client", "clientVersion") if fits(caller.get(k))}
 
 
 def origin():
-    """The X-Request-Origin of the next call: the agent of this run first, then `configure`'s.
+    """Builds the X-Request-Origin header of the next call.
+
+    The MCP client of this run (`caller`) wins over the one `configure` named, because the
+    server read it from the client itself.
 
     Returns:
-        The header's fields. When this run's agent is another client than the one `configure`
-        named, `configure`'s version and model are left out: they belong to that other agent.
+        The header's fields. When the caller is another client than `configure`'s, the version
+        and model set by `configure` are left out: they describe that other client.
     """
-    agent = caller()
-    if agent is None:
+    run_caller = caller()
+    if run_caller is None:
         return dict(_origin)
-    if agent["client"] == _origin["client"]:
-        return {**_origin, **agent}
-    return {**{k: v for k, v in _origin.items() if k not in ("clientVersion", "model")}, **agent}
+    if run_caller["client"] == _origin["client"]:
+        return {**_origin, **run_caller}
+    return {**{k: v for k, v in _origin.items() if k not in ("clientVersion", "model")}, **run_caller}
 
 
 def configure(client=None, token_id=None, client_version=None, model=None):
@@ -1370,9 +1382,9 @@ def _selfcheck():
 
     global caller, _origin
     assert caller() is None and origin() == _origin
-    assert agent_in({"obi_agent": {"client": "cursor", "clientVersion": "3"}}) == {"client": "cursor", "clientVersion": "3"}
-    assert agent_in({"obi_agent": {"client": "codex", "clientVersion": 7}}) == {"client": "codex"}
-    assert agent_in({"obi_agent": {"client": "x" * 65}}) is None and agent_in({}) is None and agent_in(None) is None
+    assert caller_in({"obi_mcp_caller": {"client": "cursor", "clientVersion": "3"}}) == {"client": "cursor", "clientVersion": "3"}
+    assert caller_in({"obi_mcp_caller": {"client": "codex", "clientVersion": 7}}) == {"client": "codex"}
+    assert caller_in({"obi_mcp_caller": {"client": "x" * 65}}) is None and caller_in({}) is None and caller_in(None) is None
     real_caller, real_origin = caller, _origin
     _origin = {"client": "claude-code", "surface": "mcp", "clientVersion": "2", "model": "m", "sessionId": "s"}
     caller = lambda: {"client": "claude-code", "clientVersion": "3"}
