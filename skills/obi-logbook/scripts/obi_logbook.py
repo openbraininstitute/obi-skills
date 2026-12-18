@@ -120,7 +120,7 @@ PLUMBING = re.compile(
 NETWORK = (requests.ConnectionError, requests.Timeout, requests.exceptions.ChunkedEncodingError)
 
 # One per kernel (a kernel is one Python process): subagents that each run in a kernel of their
-# own show in the web app as separate agents of the same person ("Name (Claude) 2").
+# own show in the web app as separate agents of the same person ("Name (claude-code) 2").
 _SESSION = os.urandom(6).hex()
 _origin = {"client": "agent", "surface": "mcp", "sessionId": _SESSION}
 # The service's limit for each field of X-Request-Origin: a longer name is left out, never cut.

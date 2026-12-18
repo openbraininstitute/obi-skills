@@ -145,7 +145,7 @@ lb.configure()
 - Your entries are shown under the user's name with a label made from your client. The OBI MCP server sends your client's own name with each run, so you pass nothing. Only through another route (no OBI MCP server) pass `client="<your name in lower case>"` (`claude-code`, `cursor`, `codex`, …). `model` and `client_version` are optional.
 - It answers the environment, the ids of the lab and the project, the user it works as, and how many logs the project has. **Tell the user in one line which project the log will be written in**, by its name: `{obi}:get-default-virtual-lab-and-project` gives the names. It raises when the setup is not usable, and says what to do (an expired sandbox token: `{obi}:kill-sandbox`, then set up again).
 - The kernel keeps `lb` for the session. After a kernel or sandbox restart, redo steps 1 and 3.
-- Several agents of one user at once (subagents): each runs steps 1 and 3 in a kernel of its own (`{obi}:execute-python(kernel="<its own name>")`). The client names its kernel to the service, so the log shows each agent apart (`Name (Claude) 2`); agents that share a kernel show as one.
+- Several agents of one user at once (subagents): each runs steps 1 and 3 in a kernel of its own (`{obi}:execute-python(kernel="<its own name>")`). The client names its kernel to the service, so the log shows each agent apart (`Name (claude-code) 2`); agents that share a kernel show as one.
 
 ### The functions
 
