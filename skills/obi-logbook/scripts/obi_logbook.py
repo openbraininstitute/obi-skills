@@ -56,7 +56,7 @@ import time
 
 import requests
 
-VERSION = "10"
+VERSION = "11"
 
 ENV = os.environ.get("OBI_ENVIRONMENT", "staging")
 _ENTITYCORE = {
@@ -119,7 +119,10 @@ PLUMBING = re.compile(
     re.IGNORECASE)
 NETWORK = (requests.ConnectionError, requests.Timeout, requests.exceptions.ChunkedEncodingError)
 
-_origin = {"client": "agent", "surface": "mcp"}
+# One per kernel (a kernel is one Python process): subagents that each run in a kernel of their
+# own show in the web app as separate agents of the same person ("Name (Claude) 2").
+_SESSION = os.urandom(6).hex()
+_origin = {"client": "agent", "surface": "mcp", "sessionId": _SESSION}
 _token_id = None
 _token = {"value": None, "until": 0.0}
 _http = requests.Session()
@@ -184,7 +187,8 @@ def configure(client, token_id=None, client_version=None, model=None):
             refuses the token, or EntityCore does not answer.
     """
     global _origin, _token_id
-    _origin = {k: v for k, v in {"client": client, "surface": "mcp", "clientVersion": client_version, "model": model}.items() if v}
+    _origin = {k: v for k, v in {"client": client, "surface": "mcp", "clientVersion": client_version, "model": model,
+                                 "sessionId": _SESSION}.items() if v}
     _token_id = token_id if token_id is not None else _exchange()
     _token.update(value=None, until=0.0)
     return check()
