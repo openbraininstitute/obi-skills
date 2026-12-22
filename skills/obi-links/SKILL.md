@@ -144,9 +144,9 @@ https://{domain}/app/virtual-lab/{vlab_id}/{project_id}/workflows?tactivity={act
 | `simulate` | `paired_neuron_circuit_simulation` | Paired-neuron circuit simulation |
 | `simulate` | `small_microcircuit_simulation` | Small microcircuit simulation |
 | `simulate` | `microcircuit_simulation` | Microcircuit simulation |
-| `simulate` | `region_circuit_simulation` | Brain-region circuit simulation *(feature-flagged)* |
+| `simulate` | `region_circuit_simulation` | Brain-region circuit simulation |
 | `simulate` | `whole_brain_circuit_simulation` | Whole-brain circuit simulation |
-| `extract` | `circuit_extraction_campaign` | Circuit extraction campaign *(activity is feature-flagged)* |
+| `extract` | `circuit_extraction_campaign` | Circuit extraction campaign |
 | `extract` | `efeature_extraction_campaign` | E-feature extraction (`EModelEFeatureExtractionScanConfig`) |
 | `optimize` | `emodel_optimization_campaign` | E-model optimization |
 | `validate` | `emodel_validation_campaign` | E-model validation |
