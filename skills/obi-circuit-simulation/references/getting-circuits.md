@@ -4,7 +4,7 @@
 
 ### List/filter circuits
 
-Filter server-side by name pattern and size rather than pulling everything and filtering client-side. The `size` field in asset metadata is unreliable (`-1` or `0` for many circuits even when a real file exists) — don't use it to pre-screen; sort/filter by `number_neurons` instead.
+Filter server-side by name pattern and size rather than pulling everything and filtering client-side. The `size` field in asset metadata is unreliable (`-1` or `0` for many circuits even when a real file exists) — don't use it to pre-screen; sort/filter by `number_neurons` instead. To simulate a NEURON circuit, stay within the [300,000-neuron limit](../SKILL.md#configuring-and-running-a-simulation-obi-one).
 
 ```python
 import os, requests

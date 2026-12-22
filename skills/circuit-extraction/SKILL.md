@@ -25,7 +25,7 @@ This is a launch-system-backed task following the standard scan → estimate →
 3. **Estimate cost and check the neuron count** → `POST` to obi-one with the child config ID
 4. **Launch** → `POST` to obi-one with the child config ID → registers the sub-circuit
 
-> In the web app this is the **Extract** activity ("Circuit extraction"); it is feature-flagged.
+> In the web app this is the **Extract** activity ("Circuit extraction").
 
 ## Entity Model
 

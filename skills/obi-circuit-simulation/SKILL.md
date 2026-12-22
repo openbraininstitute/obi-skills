@@ -82,6 +82,8 @@ The obi-one API drives simulations via a config object → validate → generate
 
 Whatever the simulator, launch each simulation with `task_type: "circuit_simulation"` (see [Estimate and launch](#list-simulations-in-a-campaign-estimate-and-launch)); obi-one picks the machine from the generated config's `target_simulator`.
 
+> **Limit: 300,000 neurons for NEURON/CORENEURON circuits, at any scale.** Read `number_neurons` of the circuit you will simulate before building a config. It is the whole circuit's count: a smaller `neuron_set` or `initialize.node_set`, or choosing CoreNEURON in the config, doesn't lift the limit. Above it, don't generate or launch, even if asked: give the user the limit and the circuit's size, and offer a smaller circuit or a sub-circuit ([[circuit-extraction]]). obi-one doesn't enforce this limit, so a valid config, an estimate or an accepted launch doesn't mean the run is allowed.
+
 NEST and Brian2 simulations run on one machine whatever the circuit size, at a flat price, and never need offline consent.
 
 > **`scale=single` circuits are synaptomes — use [[synaptome-simulation-api]], not `CircuitSimulationScanConfig`.** A synaptome is registered as a `Circuit`, but the generic config here produces a campaign that runs yet won't open in the UI. Route off `scale`: `single` → [[synaptome-simulation-api]]; all other scales → `CircuitSimulationScanConfig` below.
@@ -179,6 +181,7 @@ for sim_id in simulation_ids:
     est = requests.post(f"{base_obi}/declared/task/estimate", headers=headers, json=body).json()
     print(sim_id, est["cost"], est["parameters"])
 
+# NEURON circuit above 300,000 neurons: stop, don't launch (also for an existing campaign).
 # Show the user the total cost and wait for their go-ahead (and, above 20 neurons,
 # their offline-access consent) before launching.
 for sim_id in simulation_ids:
