@@ -6,7 +6,7 @@ license: Apache-2.0
 
 # Neuron Morphology with Spines — Load & Analyze
 
-> **Client-agnostic.** The Python snippets below work from any environment with network access to the OBI APIs and appropriate credentials — an OBI sandbox Python execution tool, a local script, another agent surface. In a **chat client**, this compute runs via the OBI MCP connector's `execute-python`/`execute-shell` tools; getting results back to the user is a separate concern, handled by [[chat-obi-sandbox-bridge]]. Throughout this doc, `{obi}` stands for whatever that connector is named when one is in use (e.g. `{obi}:execute-python`); when no such connector exists, run the same code directly.
+> **Runs in the OBI sandbox.** The Python snippets below are meant to run in the OBI sandbox, where the OBI credentials and libraries are already in place. In a **chat client**, run them through the OBI MCP connector's `execute-python`/`execute-shell` tools; getting results back to the user is a separate concern, handled by [[chat-obi-sandbox-bridge]]. Throughout this doc, `{obi}` stands for whatever that connector is named (e.g. `{obi}:execute-python`).
 
 > **Generic skills this one builds on — follow them, don't re-derive:**
 > - [[obi-sandbox-auth]] — how to obtain, exchange, and refresh OBI credentials. The `entitysdk` client below assumes a token obtained that way (`$OBI_ACCESS_TOKEN`). Never construct auth calls ad hoc.
@@ -56,23 +56,7 @@ Either way you end up with a morph-with-spines `.h5` that `load_morphology_with_
 
 ## Prerequisites
 
-```bash
-pip install entitysdk morph-spines
-```
-
-`morph-spines` pulls in `h5py`, `numpy`, `pandas`, NeuroM/MorphIO (spine skeletons), and `trimesh` (spine meshes). On the OBI sandbox these are generally already present; install into the session if `import morph_spines` fails.
-
-For path-distance analysis (spine↔spine, spine↔soma) you also need **ConnectomeUtilities** (`conntility`):
-
-```bash
-pip install git+https://github.com/openbraininstitute/ConnectomeUtilities
-```
-
-When the source is a **`Circuit`** (rather than a `CellMorphology`), you also need **bluepysnap** to read `circuit_config.json`:
-
-```bash
-pip install bluepysnap
-```
+The OBI sandbox comes with every library this skill uses already installed: `entitysdk`, `morph-spines` (with `h5py`, `numpy`, `pandas`, NeuroM/MorphIO and `trimesh`), ConnectomeUtilities (`conntility`) for path distances, and `bluepysnap` for reading a `Circuit`'s `circuit_config.json`. Do not install or upgrade packages. If an import fails, stop and tell the user the sandbox is missing that library rather than installing it.
 
 ## Step 1 — Build the entitysdk client
 

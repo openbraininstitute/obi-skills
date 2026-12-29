@@ -79,7 +79,7 @@ Inspect the staged tree before assuming file layout — it varies by circuit. Fo
 
 ### Download `circuit.tar.gz` — fallback when no local store is mounted
 
-Use this only when staging is not available (e.g. a local script with network-only access and no mounted `/data` bucket). **If you do download, always take the archive asset (`circuit.tar.gz`; `circuit.gz` on some older circuits) — never the `sonata_circuit` directory asset.** The directory is an unbounded S3 prefix that will time out; the archive is a single file. The download endpoint returns a 307 redirect to a signed S3 URL — follow it (most HTTP clients do this by default with `allow_redirects=True`).
+Use this only when staging is not available (e.g. the `/data` bucket is not mounted in the sandbox). **If you do download, always take the archive asset (`circuit.tar.gz`; `circuit.gz` on some older circuits) — never the `sonata_circuit` directory asset.** The directory is an unbounded S3 prefix that will time out; the archive is a single file. The download endpoint returns a 307 redirect to a signed S3 URL — follow it (most HTTP clients do this by default with `allow_redirects=True`).
 
 ```python
 circuit_id = "<CIRCUIT_ID>"
