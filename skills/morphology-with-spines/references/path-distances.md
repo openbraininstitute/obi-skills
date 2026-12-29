@@ -41,4 +41,4 @@ Notes:
 - Building the calculator precomputes section-to-section tables; it pays off when looking up many distances on **one** morphology. Reinstantiate per neuron for a multi-neuron file.
 - ConnectomeUtilities also exposes `calc.nearest_neighbor_distances(...)` for clustering analyses of grouped locations (e.g. spines by type), with optional random-control normalization.
 
-Install if missing: `pip install git+https://github.com/openbraininstitute/ConnectomeUtilities` (or the packaged `connectome-utilities`/`conntility` distribution available in your environment).
+ConnectomeUtilities is pre-installed in the OBI sandbox; do not install it. If `import conntility` fails, tell the user the sandbox is missing it.
